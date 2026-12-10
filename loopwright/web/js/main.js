@@ -616,7 +616,7 @@ function drawLessons() {
         lesson.needs === "browser" && !health.browser ? h("p", { class: "hint", style: "margin-top:6px" }, "This lesson drives a real browser and found none here. Install Chrome, Chromium, Edge or Brave, or set LOOPWRIGHT_CHROME.") : null,
         lesson.prompt ? h("p", { class: "hint", style: "margin-top:6px" }, `It sends: "${lesson.prompt}"`) : null,
         lesson.watch.length ? h("ol", {}, lesson.watch.map((w) => {
-          const fresh = (e) => e.kind === w.kind && !used.has(e.seq);
+          const fresh = (e) => e.kind === w.kind && !used.has(e.seq) && (!w.title || (e.title || "").includes(w.title));
           const hit = ran ? (lessonRun.message.events.find((e) => fresh(e) && e.span === "main") || lessonRun.message.events.find(fresh)) : null;
           if (hit) used.add(hit.seq);
           return h("li", { class: ran && !hit ? "dim" : "" }, w.say, " ",

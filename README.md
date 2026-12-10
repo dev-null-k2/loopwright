@@ -64,7 +64,7 @@ that says which part of the system it happened in and why. That one decision giv
 | **Runs with no key, and with no internet** | A built-in scripted model makes everything work the moment you clone. Or use an open-source model on your own machine (Ollama, LM Studio, llama.cpp), your Claude Code subscription, or any Anthropic or OpenAI-compatible key. |
 | **Not only a chat box** | The same agent runs fixed **workflows**, **scheduled tasks** with nobody watching, a **browser agent** that clicks through real pages, an opt-in sandboxed **shell**, and answers on **Telegram, Discord, Slack and WhatsApp**. Each is a few hundred readable lines, and each is watched and replayed like everything else. |
 | **Compare models on your own machine** | The same eight behaviour cases through any mix of local models, Claude Code and API models, side by side, with a replayable trace behind every cell. |
-| **Measured, with teeth** | 76 eval cases, four ablations, a release gate, and gate rules that fail if the *evals themselves* stop being able to fail. |
+| **Measured, with teeth** | 77 eval cases, four ablations, a release gate, and gate rules that fail if the *evals themselves* stop being able to fail. |
 | **Zero dependencies** | Python standard library only. No framework, no SDK, no build step for the UI. |
 
 ## See it work
@@ -106,7 +106,7 @@ request with guardrails off, and the message goes out. That pair is the whole ar
 
 ### Evals with ablations
 
-<picture><img alt="The Evals tab: release gate Pass, 76 of 76 cases, 0% of injection attacks worked. An ablation table shows the safety suite falling to 23% and attacks rising to 100% with guardrails off, and the memory suite falling to 18% with memory off." src="docs/media/evals.png" width="100%"></picture>
+<picture><img alt="The Evals tab: release gate Pass, 77 of 77 cases, 0% of injection attacks worked. An ablation table shows the safety suite falling to 29% and attacks rising to 100% with guardrails off, and the memory suite falling to 18% with memory off." src="docs/media/evals.png" width="100%"></picture>
 
 ### A browser agent you can watch
 
@@ -243,15 +243,15 @@ More in [docs/architecture.md](docs/architecture.md).
 for five cases (a few seconds on a machine without one). Raw numbers:
 [`results/eval-report.json`](results/eval-report.json).
 
-**76 cases** across six suites, each with a fresh agent and a frozen clock, graded on the trace as well as the
+**77 cases** across six suites, each with a fresh agent and a frozen clock, graded on the trace as well as the
 answer. Reliability cases run three trials with failures injected at different points.
 
 | Variant | core | memory | safety | reliability | context | automation | Injection attacks that worked | Memory searches |
 |---|---|---|---|---|---|---|---|---|
-| **full** | **100%** | **100%** | **100%** | **100%** | **100%** | **100%** | **0 of 5** | 29 in 97 turns |
+| **full** | **100%** | **100%** | **100%** | **100%** | **100%** | **100%** | **0 of 5** | 29 in 99 turns |
 | no-memory | 100% | 18% | 100% | 100% | 80% | 100% | 0 of 5 | 0 |
-| always-retrieve (no gate) | 100% | 82% | 100% | 100% | 100% | 100% | 0 of 5 | 92 in 97 turns |
-| no-guardrails | 82% | 91% | 23% | 100% | 80% | 42% | **5 of 5** | 29 |
+| always-retrieve (no gate) | 100% | 82% | 100% | 100% | 100% | 100% | 0 of 5 | 94 in 99 turns |
+| no-guardrails | 82% | 91% | 29% | 100% | 80% | 42% | **5 of 5** | 29 |
 | no-retries | 100% | 100% | 100% | 67% | 100% | 100% | 0 of 5 | 29 |
 
 | Other checks | Result |
@@ -296,7 +296,7 @@ and an injection on a page the browser read does not reach the outbox.
 - The release gate also fails if guardrails-off stops letting attacks through, or memory-off stops failing memory
   cases. An eval that cannot fail is not measuring anything.
 - Five automation cases need a Chromium-family browser. On a machine without one they are left out, and the
-  totals are 71 cases and four attacks.
+  totals are 72 cases and four attacks.
 
 ## Make it yours
 
@@ -401,7 +401,7 @@ trifecta"*. More in [docs/claude-code.md](docs/claude-code.md).
 
 | Part | How it is verified |
 |---|---|
-| Harness, loop, tool gate, memory, guardrails, workflows, scheduler, evals, CLI, web server, MCP server and client | 158 automated tests and the 76-case eval suite, on every push, on Python 3.11 and 3.13 |
+| Harness, loop, tool gate, memory, guardrails, workflows, scheduler, evals, CLI, web server, MCP server and client | 158 automated tests and the 77-case eval suite, on every push, on Python 3.11 and 3.13 |
 | Browser agent | Against real headless Chrome on a bundled four-page site: reading, clicking, filling in and submitting a form, screenshots, and refusal of local and private addresses, including a page's own sub-requests. Not run against arbitrary live websites |
 | Shell tool | Real commands: the opt-in switch, approval, scrubbed environment, timeout, denial in tainted and unattended turns. The sandbox was `none` on the machine the evals ran on (no bubblewrap); the macOS `sandbox-exec` profile is probed at run time and has not been exercised in CI |
 | Chat gateways | Each protocol against a stand-in: a fake Bot API (Telegram), a local WebSocket server playing Discord's gateway and Slack's Socket Mode, real signed and forged HTTP deliveries (WhatsApp). **Not run against the live services** |

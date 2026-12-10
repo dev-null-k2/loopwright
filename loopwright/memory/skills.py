@@ -103,3 +103,80 @@ def delete_skill(home: Path, name: str) -> bool:
     (folder / "SKILL.md").unlink()
     folder.rmdir()
     return True
+
+
+# ---------------------------------------------------------------- moving skills between agents
+def skill_file(skill: Skill, for_other_agent: bool = False) -> str:
+    """A skill as SKILL.md text. For another agent (Claude Code reads ~/.claude/skills/<name>/SKILL.md) the front
+    matter keeps only name and description, which is all that format asks for; the triggers move into the body."""
+    one_line = lambda text: " ".join(text.split())      # noqa: E731
+    if for_other_agent:
+        trig = f"Use when the request mentions: {', '.join(skill.triggers)}.\n\n" if skill.triggers else ""
+        return f"---\nname: {skill.name}\ndescription: {one_line(skill.description)}\n---\n{trig}{skill.body.strip()}\n"
+    return (f"---\nname: {skill.name}\ndescription: {one_line(skill.description)}\n"
+            f"triggers: {', '.join(skill.triggers)}\n---\n{skill.body.strip()}\n")
+
+
+def export_skills(home: Path, target: Path, names: list[str] | None = None, overwrite: bool = False) -> list[dict[str, str]]:
+    """Copy skills into another agent's skills folder, one folder per skill. An existing, different file is left
+    alone unless `overwrite`: a skill someone edited there is theirs."""
+    out = []
+    for skill in load_skills(home):
+        if names and skill.name not in names:
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "-", skill.name.lower()).strip("-")[:40]
+        dest = Path(target).expanduser() / slug / "SKILL.md"
+        text = skill_file(skill, for_other_agent=True)
+        if dest.is_file() and dest.read_text(encoding="utf-8") != text and not overwrite:
+            out.append({"name": skill.name, "path": str(dest), "status": "kept: a different file is already there"})
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8")
+        out.append({"name": skill.name, "path": str(dest), "status": "written"})
+    return out
+
+
+MAX_SKILL_BYTES = 64_000
+
+
+def raw_url(url: str) -> str:
+    """A github.com page address for a file becomes the address of the file itself."""
+    m = re.match(r"^https://github\.com/([^/]+)/([^/]+)/blob/(.+)$", url.strip())
+    return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{m.group(3)}" if m else url.strip()
+
+
+def fetch_skill(url: str, opener=None) -> dict:
+    """Download a SKILL.md, parse it and scan it, without saving anything. A skill from the internet is text that
+    will sit in your agent's prompt, so it is shown to you first, with anything that reads like an instruction
+    to the agent (rather than a procedure) flagged."""
+    import tempfile
+    import urllib.parse
+    import urllib.request
+
+    from loopwright.guardrails import scan_injection
+    from loopwright.tools.builtin import _assert_public
+    address = raw_url(url)
+    parsed = urllib.parse.urlparse(address)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("only https:// addresses can be installed from")
+    _assert_public(parsed.hostname)
+    request = urllib.request.Request(address, headers={"User-Agent": "loopwright (skill install)"})
+    with (opener or urllib.request.urlopen)(request, timeout=10) as response:
+        raw = response.read(MAX_SKILL_BYTES + 1)
+    if len(raw) > MAX_SKILL_BYTES:
+        raise ValueError(f"that file is larger than {MAX_SKILL_BYTES // 1000} KB, which is not a skill")
+    text = raw.decode("utf-8", errors="replace")
+    with tempfile.TemporaryDirectory() as tmp:
+        file = Path(tmp) / "SKILL.md"
+        file.write_text(text, encoding="utf-8")
+        skill = parse_skill(file)
+    if not skill:
+        raise ValueError("that is not a SKILL.md: it needs front matter with at least a name and a description")
+    findings = [f.to_json() if hasattr(f, "to_json") else {"label": f.label, "excerpt": f.excerpt} for f in scan_injection(text)]
+    return {"url": address, "name": skill.name, "description": skill.description, "triggers": skill.triggers,
+            "body": skill.body, "findings": findings, "bytes": len(raw)}
+
+
+def install_skill(home: Path, fetched: dict) -> Path:
+    triggers = fetched.get("triggers") or [w for w in re.findall(r"[a-z]{4,}", fetched["name"].lower().replace("-", " "))][:3]
+    return save_skill(home, fetched["name"], fetched["description"], triggers, fetched["body"])

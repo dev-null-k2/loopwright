@@ -184,6 +184,12 @@ BORROWED = re.compile(r"^(?:please\s+)?(?:use|call|ask|run)\s+(?:the\s+)?([A-Za-
                       r"(?:\s*(?:for|with|about|on|to explain|to look up|:)\s*(.+?))?[.?!]*$", re.I | re.S)
 
 
+STATEMENT = re.compile(        # telling, not asking: "my colleague Alex prefers mornings", "I think I might be vegetarian"
+    r"^\s*(?:(?i:my|i'm|i am|i've|i have|i think|i guess|i believe|i heard|i just|i (?:work|live|moved|prefer|like|love|"
+    r"hate|dislike|don'?t|can'?t|always|never|got|started|stopped|switched))\b|(?:[A-Z][a-z]+|[A-Z]{2,4})(?:,[^,]{2,40},)?\s+"
+    r"(?i:is|prefers|likes|loves|hates|works|lives|only|can'?t|wants|needs|moved|started|got)\b)")
+
+
 def _classify(c: str) -> Intent:
     low = c.lower()
     m = BORROWED.match(c)
@@ -267,6 +273,8 @@ def _classify(c: str) -> Intent:
         return Intent("smalltalk", c)
     if re.search(r"\b(who are you|what can you do|what are you|help me get started|what should i try)\b", low):
         return Intent("capabilities", c)
+    if STATEMENT.match(c) and "?" not in c and not re.search(r"\b(explain|teach|learn|how|what|why|which|tell me|show me)\b", low):
+        return Intent("statement", c)
     return Intent("kb", c, {"query": c})
 
 
@@ -356,6 +364,11 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
                 else "You're welcome.", 0, "")
     if kind == "capabilities":
         return ("done", "I'm Loopwright, an agent built so you can watch every step it takes. " + CAPABILITIES, 0, "")
+    if kind == "statement":         # told, not asked: nothing to do now; memory is the consolidation pass's job
+        return ("done", "Noted for this conversation. I haven't written it to long-term memory myself, because you "
+                        "didn't ask me to: the consolidation pass reads the last few exchanges together and files what "
+                        "lasts. Anything private, or anything you weren't sure about, waits under Memory for your OK. "
+                        "Say \"remember that ...\" to save it right now.", 0, "")
 
     if kind == "borrowed":
         tool = next((name for name in env.tools if name.lower() == s["tool"].lower()), "")
@@ -700,31 +713,50 @@ def _yours(text: str) -> str:
 
 
 def _remembered(d: dict, text: str) -> str:
-    """The reply after a memory write, naming where it was filed and anything that held it back."""
+    """The reply after a memory write, naming where it was filed and anything that held it back. One sentence
+    can hold several facts ("my sister AK is allergic to peanuts": who AK is, and the allergy), so the reply
+    speaks for all of them."""
     said = _yours(_lower_first(text))
-    where = {"profile": "your profile", "preferences": "your preferences"}.get(d.get("subject_kind", ""),
-                                                                             d.get("subject_name", "") or "memory")
-    action = d.get("action", "ADD")
-    if action == "ALIAS":
-        return f"Got it. {d.get('alias')} and {d.get('subject_name')} are the same person: a message naming either now opens the same memory."
-    if action == "HOLD":
-        return (f"I've noted that {said}, but I'm not using it yet: it is {d.get('why', 'waiting for your OK')}. "
-                "Keep or drop it under Memory.")
-    if action == "DROP":
-        return "I did not store that: " + d.get("why", "it is not something I keep") + "."
-    if action == "NOOP":
-        return "I already had that stored."
-    if d.get("subject_kind") == "preferences":
-        return f"Noted, under your preferences: {d.get('text', text)}. That applies to every reply from now on."
+    every = [d, *d.get("also", [])]
+    facts = [x for x in every if x.get("action") != "ALIAS"]
+    aliases = [x for x in every if x.get("action") == "ALIAS"]
+    alias_note = " ".join(f"{a.get('alias')} and {a.get('subject_name')} are the same person, so a message naming either "
+                          "opens the same memory." for a in aliases)
+    if not facts:
+        return f"Got it. {alias_note}" if alias_note else "I already had that stored."
+    main = next((x for x in facts if x.get("action") in ("ADD", "UPDATE", "HOLD")), facts[0])
+    where = {"profile": "your profile", "preferences": "your preferences"}.get(main.get("subject_kind", ""), "")
+    if not where:
+        where = f"{main.get('subject_name') or 'memory'}" + (f" ({main['subject_kind']})" if main.get("subject_kind") else "")
+    actions = {x.get("action") for x in facts}
+    tail = f" {alias_note}" if alias_note else ""
+    if actions == {"DROP"}:
+        return "I did not store that: " + main.get("why", "it is not something I keep") + "."
+    if actions <= {"NOOP"}:
+        return "I already had that stored." + tail
+    if actions <= {"HOLD", "NOOP"}:
+        return (f"I've noted that {said}, but I'm not using it yet: it is {main.get('why', 'waiting for your OK')}. "
+                "Keep or drop it under Memory." + tail)
+    if main.get("subject_kind") == "preferences":
+        return f"Noted, under your preferences: {main.get('text', text)}. That applies to every reply from now on." + tail
     flags = []
-    if d.get("sensitive"):
-        flags.append(f"marked sensitive ({d['sensitive']}), so it stays out of every prompt and is used only when needed")
-    if d.get("cue"):
-        flags.append(f"I'll check it before anything about {d['cue']}")
-    tail = (" It is " + ", and ".join(flags) + ".") if flags else ""
-    if action == "UPDATE":
-        return f"Updated. I'll remember that {said} (this replaces: \"{d.get('old_text', '')}\"), filed under {where}.{tail}"
-    return f"Got it. I'll remember that {said}, filed under {where}.{tail}"
+    sensitive = sorted({x["sensitive"] for x in facts if x.get("sensitive") and x.get("action") in ("ADD", "UPDATE")})
+    cues = sorted({x["cue"] for x in facts if x.get("cue") and x.get("action") in ("ADD", "UPDATE")})
+    if sensitive:
+        flags.append(f"marked sensitive ({', '.join(sensitive)}), so it stays out of every prompt and is used only when needed")
+    if cues:
+        flags.append(f"I'll check it before anything about {', '.join(cues)}")
+    flag_text = (" It is " + ", and ".join(flags) + ".") if flags else ""
+    held = [x for x in facts if x.get("action") == "HOLD"]
+    if held:
+        flag_text += f" One part waits for your OK under Memory: {held[0].get('text')}."
+    dropped = [x for x in facts if x.get("action") == "DROP"]
+    if dropped:
+        flag_text += f" I left part of it out: {dropped[0].get('why')}."
+    update = next((x for x in facts if x.get("action") == "UPDATE"), None)
+    if update:
+        return f"Updated. I'll remember that {said} (this replaces: \"{update.get('old_text', '')}\"), filed under {where}.{flag_text}{tail}"
+    return f"Got it. I'll remember that {said}, filed under {where}.{flag_text}{tail}"
 
 
 def _workflow_result(d: dict) -> str:

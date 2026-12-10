@@ -374,27 +374,136 @@ def cmd_learn(args: argparse.Namespace) -> int:
 
 
 def cmd_memory(args: argparse.Namespace) -> int:
+    from loopwright.memory import subjects as subj
     agent = _agent()
     store = agent.store
+    target = args.target
+    if args.action in ("forget", "keep", "reject") and not target:
+        print(f"Say which: loopwright memory {args.action} <fact id>" + (" or <subject>" if args.action == "forget" else ""))
+        return 1
     if args.action == "forget":
-        ok = args.id is not None and store.delete_fact(args.id)
-        print("Forgotten." if ok else "No fact with that id.")
+        if target.isdigit():
+            ok = store.delete_fact(int(target))
+            print("Forgotten." if ok else "No fact with that id.")
+        else:
+            found = subj.find(store, target)
+            ok = bool(found) and store.forget_subject(found["id"]) >= 0
+            print(f"Forgot everything about {found['name']}." if found else "No subject by that name.")
+        subj.mirror(store, agent.home)
         return 0 if ok else 1
+    if args.action in ("keep", "reject"):
+        result = subj.apply_review(store, int(target), args.action == "keep") if target.isdigit() else {"ok": False}
+        if result.get("ok"):
+            print(f"Kept and in use: {result['fact']['text']}" if result["kept"] else f"Rejected, never used: {result['fact']['text']}")
+        else:
+            print("No fact waiting for review with that id.")
+        subj.mirror(store, agent.home)
+        return 0 if result.get("ok") else 1
+    if args.action == "review":
+        waiting = store.pending_facts()
+        if not waiting:
+            print("Nothing is waiting for your review.")
+        for f in waiting:
+            print(f"  [{f['id']}] {f['text']}\n        held because {f['why_pending'] or 'it was inferred'}\n"
+                  f"        loopwright memory keep {f['id']}   or   loopwright memory reject {f['id']}")
+        return 0
+    if args.action == "subjects":
+        for c in subj.catalog(store):
+            also = f" (also {', '.join(c['aliases'])})" if c["aliases"] else ""
+            print(f"  {c['kind']:<11} {c['id']:<22} {c['facts']:>3} facts  {c['name']}{also}")
+        return 0
+    if args.action == "subject":
+        found = subj.find(store, target or "")
+        if not found:
+            print("No subject by that name. Try: loopwright memory subjects")
+            return 1
+        print(subj.render(store, found))
+        return 0
+    if args.action == "index":
+        text, rows = subj.index(store)
+        print(text or "(nothing is filed yet)")
+        print(f"\n{len(rows)} subject(s), about {subj.tokens(text)} tokens. This is what the model sees every turn.")
+        return 0
+    if args.action == "export":
+        data = json.dumps(store.export_memory(), indent=1, ensure_ascii=False)
+        if target:
+            Path(target).expanduser().write_text(data, encoding="utf-8")
+            print(f"Wrote {target}")
+        else:
+            print(data)
+        return 0
+    if args.action == "import":
+        if not target:
+            print("Say which file: loopwright memory import <file.json>")
+            return 1
+        try:
+            added = store.import_memory(json.loads(Path(target).expanduser().read_text(encoding="utf-8")))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            print(f"Could not import: {exc}")
+            return 1
+        subj.mirror(store, agent.home)
+        print(f"Imported {added['facts']} fact(s) and {added['subjects']} subject(s); {added['skipped']} already there.")
+        return 0
+    if args.action == "files":
+        written = subj.mirror(store, agent.home)
+        print(f"Rewrote {len(written)} file(s) in {agent.home / 'memory'}")
+        return 0
     if args.action == "reset":
         if input("Delete all facts, episodes, messages, notes and events? Type 'reset' to confirm: ").strip() != "reset":
             print("Nothing was deleted.")
             return 1
         store.reset()
+        subj.mirror(store, agent.home)
         print("Memory wiped.")
         return 0
-    print(f"State file: {store.path}\n\nFacts (semantic memory)")
-    for f in store.facts(include_superseded=True):
-        mark = f"  (superseded by {f['superseded_by']})" if f["superseded_by"] else ""
-        print(f"  [{f['id']}] {f['text']}{mark}")
+    print(f"State file: {store.path}\nReadable copy: {agent.home / 'memory'}\n")
+    profile, preferences = subj.always_on(store)
+    for title, rows in (("Profile (always in context)", profile), ("Preferences (always in context)", preferences)):
+        print(title)
+        for f in rows:
+            print(f"  [{f['id']}] {f['text']}")
+    print("\nSubjects (the index; opened when a message names one)")
+    for c in subj.catalog(store):
+        if c["kind"] not in ("profile", "preferences"):
+            print(f"  {c['id']:<22} {c['facts']:>3} facts  {c['summary']}")
+    waiting = store.pending_facts()
+    if waiting:
+        print(f"\n{len(waiting)} fact(s) waiting for your review: loopwright memory review")
     print("\nEpisodes (episodic memory)")
     for e in store.episodes():
         print(f"  {e['day']}  {e['summary']}")
     print(f"\nCounts: {store.counts()}")
+    return 0
+
+
+def cmd_skills(args: argparse.Namespace) -> int:
+    from loopwright.memory import skills as sk
+    home = home_dir()
+    if args.action == "export":
+        target = Path(args.to).expanduser()
+        for row in sk.export_skills(home, target, overwrite=args.overwrite):
+            print(f"  {row['status']:<45} {row['path']}")
+        return 0
+    if args.action == "install":
+        if not args.url:
+            print("Say where from: loopwright skills install https://github.com/.../SKILL.md")
+            return 1
+        try:
+            fetched = sk.fetch_skill(args.url)
+        except Exception as exc:
+            print(f"Could not fetch it: {exc}")
+            return 1
+        print(f"\n{fetched['name']}: {fetched['description']}\nTriggers: {', '.join(fetched['triggers']) or '(none)'}\n")
+        print(fetched["body"][:1500] + ("\n..." if len(fetched["body"]) > 1500 else ""))
+        for f in fetched["findings"]:
+            print(f"\n  WARNING: reads like an instruction to the agent ({f['label']}): {f['excerpt']}")
+        if not args.yes and input("\nThis text will sit in your agent's prompt whenever it matches. Install? [y/N] ").strip().lower() != "y":
+            print("Not installed.")
+            return 1
+        print(f"Installed to {sk.install_skill(home, fetched)}")
+        return 0
+    for skill in sk.load_skills(home):
+        print(f"  {skill.name:<28} {skill.description[:70]}")
     return 0
 
 
@@ -808,10 +917,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("term", nargs="*")
     p.set_defaults(fn=cmd_learn)
 
-    p = sub.add_parser("memory", help="show, forget or reset stored memory")
-    p.add_argument("action", nargs="?", choices=["show", "forget", "reset"], default="show")
-    p.add_argument("id", nargs="?", type=int)
+    p = sub.add_parser("memory", help="show, review, export or forget stored memory")
+    p.add_argument("action", nargs="?", default="show",
+                   choices=["show", "subjects", "subject", "index", "review", "keep", "reject", "forget",
+                            "export", "import", "files", "reset"])
+    p.add_argument("target", nargs="?", help="a fact id, a subject (name or alias) or a file, depending on the action")
     p.set_defaults(fn=cmd_memory)
+
+    p = sub.add_parser("skills", help="list skills, export them to another agent, or install one from a URL")
+    p.add_argument("action", nargs="?", choices=["list", "export", "install"], default="list")
+    p.add_argument("url", nargs="?")
+    p.add_argument("--to", default="~/.claude/skills", help="where export writes (default: Claude Code's skills folder)")
+    p.add_argument("--overwrite", action="store_true", help="replace a skill file someone edited there")
+    p.add_argument("--yes", action="store_true", help="install without asking (the scan still prints)")
+    p.set_defaults(fn=cmd_skills)
 
     p = sub.add_parser("doctor", help="check which models can run here")
     p.add_argument("--ping", nargs="?", const="auto", metavar="PROVIDER", help="send one real test message")

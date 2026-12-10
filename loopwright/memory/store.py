@@ -236,8 +236,8 @@ class Store:
     def edit_fact(self, fact_id: int, text: str) -> int | None:
         """A correction typed by the user: a new row, marked edited, that supersedes the old one."""
         old = self.fact(fact_id)
-        if not old or not text.strip():
-            return None
+        if not old or not text.strip() or old["superseded_by"] or old["status"] == "rejected":
+            return None             # only a fact in use (or waiting) can be corrected; history stays as it was
         new_id = self.add_fact(text, old["subject"], old["attr"], "edited:cockpit", kind=old["kind"], provenance="edited",
                                sensitive=old["sensitive"], cue=old["cue"])
         self.supersede(fact_id, new_id)
@@ -305,7 +305,7 @@ class Store:
     def merge_subjects(self, source: str, target: str) -> bool:
         """File everything under `source` under `target` instead, and keep the old name as an alias."""
         src, dst = self.subject(source), self.subject(target)
-        if not src or not dst or source == target:
+        if not src or not dst or source == target or "profile" in (src["kind"], dst["kind"]) or "preferences" in (src["kind"], dst["kind"]):
             return False
         self._run("UPDATE facts SET subject=? WHERE subject=?", (target, source))
         self.update_subject(target, aliases=[*dst["aliases"], src["name"], *src["aliases"]])

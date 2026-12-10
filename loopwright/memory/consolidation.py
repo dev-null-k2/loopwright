@@ -74,11 +74,27 @@ class Candidate:
     kind: str = "fact"              # fact | alias
     provenance: str = "stated"      # stated | inferred
     alias: str = ""                 # for kind == "alias": the other name
+    name: str = ""                  # how the subject is written ("AK", not "Ak"), for a new subject
 
 
 _WRAPPER = re.compile(r"^\s*(?:please\s+)?(?:remember|note|keep in mind|don'?t forget)(?:\s+that)?[:,]?\s+(.+)$", re.I | re.S)
-_PERSON = re.compile(r"\b([A-Z][a-z]{2,})\s+(prefers|likes|loves|hates|dislikes|works at|lives in|is my|is allergic to|"
-                     r"only does|can't do|cannot do|wants|needs)\s+([^.;!?\n]+)")
+_PVERBS = r"(prefers|likes|loves|hates|dislikes|works at|lives in|is my|is allergic to|only does|can't do|cannot do|wants|needs)"
+_PERSON = re.compile(rf"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+{_PVERBS}\s+"     # the rest stops where the next person starts
+                     rf"([^.;!?\n]+?)(?=\s*,?\s+(?:and|but|while)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+{_PVERBS}\b|[.;!?\n]|$)")
+_RELATIONS = (r"(?i:best friend|direct report|sister|brother|wife|husband|partner|girlfriend|boyfriend|fianc[eé]e?|mum|mom|"
+              r"mother|dad|father|son|daughter|cousin|aunt|uncle|niece|nephew|grandma|grandmother|grandpa|grandfather|"
+              r"colleague|coworker|co-worker|manager|boss|friend|teammate|flatmate|roommate|housemate|neighbou?r|landlord|"
+              r"doctor|dentist|cofounder|co-founder|mentor|client|assistant|kid|child)")
+_VERBS = (r"(?i:is|isn'?t|prefers|likes|loves|hates|dislikes|works|lives|only|can'?t|cannot|wants|needs|has|doesn'?t|"
+          r"does not|eats|drinks|uses|speaks|studies|goes|plays|was|will|always|never)")
+_RELATION = re.compile(                      # "my sister AK is allergic to peanuts", "my colleague Alex (AK) prefers mornings"
+    rf"\b(?i:my)\s+({_RELATIONS}),?\s+([A-Z][a-z]+|[A-Z]{{2,4}})\b"
+    r"(?:\s*\(([A-Z][\w'\-]*(?:\s+[A-Z][\w'\-]+)*)\)|\s*,\s*(?i:also called|also known as|aka|a\.k\.a\.|who goes by|known as)"
+    r"\s+([A-Z][\w'\-]*(?:\s+[A-Z][\w'\-]+)*)\s*,?)?"
+    rf"(?:\s+({_VERBS}\b[^.;!?\n]*))?")
+_DIET = re.compile(r"\bi(?:'m| am| be|'ve become| have become|'ve gone| went)\s+(?:now\s+|also\s+)?(?:a\s+)?"
+                   r"(vegetarian|vegan|pescatarian|gluten[- ]free|lactose[- ]intolerant|diabetic|coeliac|celiac|"
+                   r"allergic to [^.,;!?\n]+?|teetotal|sober|kosher|halal)(?:\s+now)?(?=[.,;!?\n]|\s+and\b|$)", re.I)
 _USER_RULES: list[tuple[re.Pattern[str], str, str]] = [
     (re.compile(r"\b(?:my name is|call me)\s+([A-Z][\w\-]+)", re.I), "User's name is {0}", "name"),
     (re.compile(r"\bi(?:'m| am)?(?: currently)? work(?:ing)? (?:at|for)\s+([^.,;!?\n]+?)(?=\s+and\s+(?:i|my|we)\b|[.,;!?\n]|$)", re.I), "User works at {0}", "employer"),
@@ -100,25 +116,46 @@ def extract_by_rules(user_messages: list[str]) -> list[Candidate]:
         text, hedged = subj.strip_hedges(raw)           # "Alex probably works at Northwind": kept, but as unsure
         provenance = "inferred" if hedged else "stated"
         found = False
-        for pattern, person, other in subj.ALIASES:      # "Alex's full name is Alex Kim", "AK is Alex"
-            for match in pattern.finditer(text):
-                name, alias = match.group(person), match.group(other)
-                if name.lower() in _NOT_NAMES or alias.lower() == name.lower():
-                    continue
-                out.append(Candidate(f"{name} is also called {alias}", name.lower(), kind="alias", alias=alias))
-                found = True
-        if found:
-            continue
         if subj.PREFERENCE.search(text):                 # how the user wants the agent to work
             sentence = re.sub(r"^(?:from now on|going forward)[,:]?\s*", "", text, flags=re.I).strip()
             out.append(Candidate(sentence[0].upper() + sentence[1:], "preferences", provenance=provenance))
             continue
-        for match in _PERSON.finditer(text):
-            name, verb, rest = match.group(1), match.group(2), match.group(3).strip()
+        named: set[str] = set()
+        for match in _RELATION.finditer(text):           # "my sister AK ...": who they are to the user, then the rest
+            relation, name, alias, rest = match.group(1).lower(), match.group(2), match.group(3) or match.group(4), match.group(5)
             if name.lower() in _NOT_NAMES:
                 continue
+            named.add(name.lower())
+            out.append(Candidate(f"{name} is the user's {relation}", name.lower(), "relation", provenance=provenance, name=name))
+            if alias and alias.lower() != name.lower():
+                out.append(Candidate(f"{name} is also called {alias}", name.lower(), kind="alias", alias=alias, name=name))
+            if rest and rest.strip():
+                verb = rest.split()[0].lower()
+                attr = "works at" if rest.lower().startswith("works at") else "lives in" if rest.lower().startswith("lives in") \
+                    else "prefers" if verb == "prefers" else ""
+                out.append(Candidate(f"{name} {rest.strip()}", name.lower(), attr, provenance=provenance, name=name))
+            found = True
+        for pattern, person, other in subj.ALIASES:      # "Alex's full name is Alex Kim", "AK is Alex"
+            for match in pattern.finditer(text):
+                name, alias = match.group(person), match.group(other)
+                if name.lower() in _NOT_NAMES or alias.lower() == name.lower() or name.lower() in named:
+                    continue
+                out.append(Candidate(f"{name} is also called {alias}", name.lower(), kind="alias", alias=alias, name=name))
+                found = True
+        for match in _PERSON.finditer(text):
+            words = match.group(1).split()
+            while words and words[0].lower() in _NOT_NAMES:        # "Then Alex prefers": the name is Alex
+                words = words[1:]
+            name, verb, rest = " ".join(words), match.group(2), match.group(3).strip()
+            if not name or name.lower() in named:
+                continue
             attr = verb if verb in ("works at", "lives in") else ("prefers" if verb == "prefers" else "")
-            out.append(Candidate(f"{name} {verb} {rest}", name.lower(), attr, provenance=provenance))
+            out.append(Candidate(f"{name} {verb} {rest}", name.lower(), attr, provenance=provenance, name=name))
+            found = True
+        diet = _DIET.search(text)
+        if diet:                                         # "I'm vegetarian now": a fact about the user, and a food cue
+            out.append(Candidate(f"User is {diet.group(1).strip()}", "user", "diet" if "allergic" not in diet.group(1).lower() else "",
+                                 provenance=provenance))
             found = True
         for pattern, template, attr in _USER_RULES:
             match = pattern.search(text)
@@ -137,10 +174,15 @@ def extract_by_rules(user_messages: list[str]) -> list[Candidate]:
                 text = re.sub(r"^i('m| am)\b", "User is", text, flags=re.I)
                 text = re.sub(r"^i\b", "User", text, flags=re.I)
             out.append(Candidate(text[0].upper() + text[1:], subject, "", provenance=provenance))
-    return out
+    unique: dict[tuple[str, str, str], Candidate] = {}
+    for c in out:                                        # the same fact said twice in a batch is one candidate
+        unique.setdefault((c.kind, c.subject, c.text.lower()), c)
+    return list(unique.values())
 
 
-_NOT_NAMES = {"i", "the", "user", "please", "what", "when", "can", "could", "my", "our", "this", "that", "they"}
+_NOT_NAMES = {"i", "the", "user", "please", "what", "when", "can", "could", "my", "our", "this", "that", "they", "then",
+              "also", "but", "and", "so", "if", "it", "he", "she", "we", "you", "everyone", "nobody", "somebody", "someone",
+              "remember", "note", "now", "today", "tomorrow", "yes", "no", "who", "she's", "he's", "as", "at", "on", "or", "do"}
 
 
 def _guess_subject(text: str) -> str:
@@ -176,7 +218,7 @@ def resolve(store: Store, candidate: Candidate, source: str = "") -> dict[str, A
     if candidate.kind == "alias":
         known = subj.find(store, candidate.subject)
         if not known:
-            kind, name = ("person", candidate.subject.capitalize())
+            kind, name = ("person", candidate.name or candidate.subject.capitalize())
             known = store.ensure_subject(subj.slug(candidate.subject), kind, name)
         added = store.add_alias(known["id"], candidate.alias)
         return {"action": "ALIAS" if added else "NOOP", "text": text, "subject": known["id"], "subject_name": known["name"],
@@ -191,6 +233,10 @@ def resolve(store: Store, candidate: Candidate, source: str = "") -> dict[str, A
     if forbidden:
         return {"action": "DROP", "text": "[redacted]", "why": f"contains {forbidden}; never stored, whoever asks"}
     subject_id, subject_kind, subject_name, fact_kind = subj.route(store, text, candidate.subject)
+    if candidate.name and not store.subject(subject_id) and subject_id == subj.slug(candidate.name):
+        subject_name = candidate.name                       # keep "AK" as written
+        if all(w[:1].isupper() for w in candidate.name.split()):
+            subject_kind = "person"                         # "Al Kim" is a person, though two words
     store.ensure_subject(subject_id, subject_kind, subject_name)
     sensitive, cue = subj.sensitivity(text), subj.cue_for(text)
     filed = {"subject": subject_id, "subject_kind": subject_kind, "subject_name": subject_name, "kind": fact_kind,

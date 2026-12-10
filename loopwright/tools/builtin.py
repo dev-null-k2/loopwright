@@ -27,7 +27,7 @@ from typing import Any
 
 from loopwright.config import PACKAGE_DIR
 from loopwright.memory import embedders, kb
-from loopwright.memory.consolidation import STATUS, Candidate, extract_by_rules, resolve
+from loopwright.memory.consolidation import _WRAPPER, STATUS, Candidate, extract_by_rules, resolve
 from loopwright.memory.retrieval import Index
 from loopwright.tools.registry import Registry, Tool, ToolContext, ToolError, TransientToolError
 
@@ -82,7 +82,8 @@ def remember(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     """The hot-path memory write: same resolve step as background consolidation.
     The user asked in so many words, so a sensitive fact is kept (and flagged)."""
     text = args["text"].strip()
-    parsed = extract_by_rules([text]) or [Candidate(text, (args.get("subject") or "user").lower())]
+    asked = text if _WRAPPER.match(text) else f"Remember that {text}"          # the user asked: read it as said that way
+    parsed = extract_by_rules([asked]) or [Candidate(text, (args.get("subject") or "user").lower())]
     decisions = []
     for candidate in parsed:
         if args.get("subject") and candidate.kind != "alias":

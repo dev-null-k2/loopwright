@@ -482,7 +482,14 @@ class Agent:
             # 14 ---- background memory write
             if t.options.memory:
                 small = t.gateway.small("extract")
-                done = consolidate(self.store, t.session, rec, every=t.options.consolidate_every, small_model=small)
+                try:
+                    done = consolidate(self.store, t.session, rec, every=t.options.consolidate_every, small_model=small)
+                except Exception as exc:          # the reply is already sent: a failed memory pass must not undo the turn
+                    done = {"ran": False}
+                    rec.emit("consolidate.error", "consolidate", f"Consolidation failed: {type(exc).__name__}",
+                             f"The background memory pass raised {type(exc).__name__}: {exc}. The reply was already sent "
+                             "and nothing was half-written: the exchanges stay unconsolidated, so the next pass reads "
+                             "them again.", src="working", status="error", data={"error": f"{type(exc).__name__}: {exc}"})
                 t.written = done.get("ADD", 0) + done.get("UPDATE", 0) if done.get("ran") else 0
         t.written += sum(1 for e in rec.find("memory.write") if e.data.get("action") in ("ADD", "UPDATE"))
         changed = [e for e in rec.events if (e.kind in ("memory.write", "consolidate.resolve")
@@ -490,14 +497,22 @@ class Agent:
                    or e.kind == "memory.forget"]
         if changed:
             touched = sorted({e.data.get("subject") or "" for e in changed} - {""})
-            files = subj.mirror(self.store, self.home)
+            try:
+                files = subj.mirror(self.store, self.home)
+            except OSError as exc:
+                files = []
+                rec.emit("memory.files", "semantic", "Memory files could not be written",
+                         f"The readable copy under ~/.loopwright/memory/ could not be rewritten ({exc}). The database "
+                         "holds everything and is unaffected; `loopwright memory files` writes the copy again.",
+                         src="semantic", status="error", data={"error": str(exc), "folder": str(self.home / "memory")})
             mine = [f for f in files if any(f.endswith(f"/{s}.md") or f.endswith(f"memory/{'profile' if s == 'user' else s}.md")
                                             for s in touched)]
-            rec.emit("memory.files", "semantic", f"Memory files updated: {', '.join(mine) or 'memory/README.md'}",
-                     "Memory changed this turn, so the readable copy under ~/.loopwright/memory/ was rewritten: one "
-                     "Markdown file per subject, with where each fact came from. The database stays the source of "
-                     "truth; the files are for reading, backing up and diffing.",
-                     src="semantic", data={"files": mine, "all": files, "folder": str(self.home / "memory")})
+            if files:
+                rec.emit("memory.files", "semantic", f"Memory files updated: {', '.join(mine) or 'memory/README.md'}",
+                         "Memory changed this turn, so the readable copy under ~/.loopwright/memory/ was rewritten: one "
+                         "Markdown file per subject, with where each fact came from. The database stays the source of "
+                         "truth; the files are for reading, backing up and diffing.",
+                         src="semantic", data={"files": mine, "all": files, "folder": str(self.home / "memory")})
         # 15 ---- score, receipt, trace
         checks = self._online_checks(t)
         rec.emit("evals.online", "evals", f"Turn checks: {sum(c['pass'] for c in checks)}/{len(checks)} passed",

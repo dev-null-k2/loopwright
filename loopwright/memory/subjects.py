@@ -221,7 +221,7 @@ def catalog(store: Store) -> list[dict[str, Any]]:
 
 def describe(facts: list[dict[str, Any]], s: dict[str, Any]) -> str:
     """A one-line gist from the subject's non-sensitive facts, when nobody has written a description."""
-    parts, names = [], [n.lower() for n in names_of(s)] + ["user", "the user", "user's"]
+    parts, names = [], [n.lower() for n in names_of(s)] + (["user", "the user", "user's"] if s["kind"] == "profile" else [])
     for f in facts:
         if f["sensitive"]:
             continue
@@ -328,6 +328,8 @@ def render(store: Store, s: dict[str, Any]) -> str:
         notes = [f["provenance"]] + ([f"sensitive: {f['sensitive']}"] if f["sensitive"] else []) + [day(f["created"])]
         if f["status"] == "pending":
             notes.append("waiting for your OK")
+        elif f.get("reviewed") and f["provenance"] != "stated":
+            notes.append("confirmed by you")
         turn = f["source"].split(":", 1)[1] if ":" in f["source"] else ""
         if turn and re.match(r"\d{8}-\d{6}-", turn):
             notes.append(f"turn {turn}")

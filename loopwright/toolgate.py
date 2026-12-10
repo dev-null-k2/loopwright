@@ -4,7 +4,9 @@ The model proposes; the gate disposes. Between "the model wants to call
 send_message" and the function running, this file answers, in order:
 
   1. Does the tool exist?                 (models invent tool names)
-  2. Do the arguments fit the schema?     (models send malformed arguments)
+  2. Do the arguments fit the schema?     (models send malformed arguments;
+                                           an unambiguous one, "3" for 3, is
+                                           corrected first, and says so)
   3. Is there budget left?                (a loop must not run forever)
   4. Is this the same call again?         (a stuck loop repeats itself)
   5. Is it allowed?                       allow | ask a human | deny
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -66,6 +69,43 @@ class ToolOutcome:
     blocked: bool = False
 
 
+_INT = re.compile(r"^\s*-?\d+\s*$")
+_NUM = re.compile(r"^\s*-?(\d+\.?\d*|\.\d+)\s*$")
+
+
+def coerce(schema: dict[str, Any], args: Any, path: str = "") -> tuple[Any, list[dict[str, Any]]]:
+    """Fix values whose meaning is unambiguous and whose type is wrong: "3" for an integer, "2.5" for a
+    number, "true" for a boolean, 7 for a string. Returns (fixed copy, list of changes)."""
+    kind, changes = schema.get("type"), []
+    if kind == "object" and isinstance(args, dict):
+        out = dict(args)
+        for key, value in args.items():
+            sub = schema.get("properties", {}).get(key)
+            if sub:
+                out[key], more = coerce(sub, value, f"{path}.{key}" if path else key)
+                changes += more
+        return out, changes
+    if kind == "array" and isinstance(args, list) and "items" in schema:
+        out = []
+        for i, item in enumerate(args):
+            value, more = coerce(schema["items"], item, f"{path}[{i}]")
+            out.append(value)
+            changes += more
+        return out, changes
+    new: Any = args
+    if kind == "integer" and isinstance(args, str) and _INT.match(args):
+        new = int(args)
+    elif kind == "number" and isinstance(args, str) and _NUM.match(args):
+        new = float(args) if "." in args else int(args)
+    elif kind == "boolean" and isinstance(args, str) and args.strip().lower() in ("true", "false"):
+        new = args.strip().lower() == "true"
+    elif kind == "string" and isinstance(args, (int, float)) and not isinstance(args, bool):
+        new = str(args)
+    if new is not args:
+        changes.append({"argument": path or "value", "from": args, "to": new})
+    return new, changes
+
+
 class ToolGate:
     def __init__(self, registry: Registry, ctx: ToolContext, options: Options, rec: Recorder,
                  state: TurnState, approver: Approver | None = None):
@@ -97,6 +137,15 @@ class ToolGate:
             return refuse(f"Refused {name}: no such tool",
                           "The model asked for a tool that does not exist. It is told which tools do, so it can correct itself.",
                           f"no tool named {name!r}. Available: {', '.join(self.registry.names())}")
+        fixed, changes = coerce(tool.parameters, args)
+        if changes:
+            self.rec.emit("toolgate.coerce", "toolgate", f"Corrected {len(changes)} argument(s) for {name}",
+                          "The model sent a value whose meaning is clear but whose type is wrong, such as the number 3 "
+                          "written as the text \"3\". Small models do this often. Refusing the call would cost a round "
+                          "of the loop, so the gate converts it and records exactly what it changed. Anything ambiguous "
+                          "is still refused.",
+                          src="model", status="warn", data={"tool": name, "changes": changes, "before": args, "after": fixed})
+            args = fixed
         errors = validate(tool.parameters, args)
         if not check("arguments fit the schema", not errors, "; ".join(errors)):
             return refuse(f"Refused {name}: bad arguments",

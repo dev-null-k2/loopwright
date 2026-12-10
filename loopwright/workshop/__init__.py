@@ -35,6 +35,7 @@ from loopwright.tools.shell import clean_env, sandbox_for
 
 HERE = Path(__file__).parent
 TIMEOUT = 25
+_KILLED = (-24, -9)          # SIGXCPU from the CPU ceiling, or SIGKILL after it
 MAX_CODE = 20_000
 MAX_OUTPUT = 3_000
 MARK = "@@loopwright-result@@"
@@ -106,7 +107,8 @@ def _record(home: Path, exercise_id: str, passed: bool) -> dict[str, Any]:
 
 def _limits() -> None:            # in the child, before it runs: a ceiling on CPU time
     import resource
-    resource.setrlimit(resource.RLIMIT_CPU, (TIMEOUT, TIMEOUT))
+    # a backstop a little above the wall-clock timeout, so the clock (with its clear message) normally wins
+    resource.setrlimit(resource.RLIMIT_CPU, (TIMEOUT + 2, TIMEOUT + 2))
 
 
 def check(home: Path, exercise_id: str, text: str | None = None) -> dict[str, Any]:
@@ -132,7 +134,10 @@ def check(home: Path, exercise_id: str, text: str | None = None) -> dict[str, An
         result = {"error": f"Your code ran for more than {TIMEOUT} seconds and was stopped. Is there a loop that never ends?", "checks": []}
     else:
         line = next((ln for ln in reversed(out.splitlines()) if ln.startswith(MARK)), None)
-        if line is None:
+        if line is None and done.returncode in _KILLED:
+            # the CPU ceiling stopped it first: the same endless loop, told the same way
+            result = {"error": f"Your code ran for more than {TIMEOUT} seconds and was stopped. Is there a loop that never ends?", "checks": []}
+        elif line is None:
             tail = (err.strip().splitlines() or ["no output"])[-1]
             result = {"error": f"The checker could not finish: {tail}", "checks": []}
         else:

@@ -616,8 +616,7 @@ function drawLessons() {
         lesson.needs === "browser" && !health.browser ? h("p", { class: "hint", style: "margin-top:6px" }, "This lesson drives a real browser and found none here. Install Chrome, Chromium, Edge or Brave, or set LOOPWRIGHT_CHROME.") : null,
         lesson.prompt ? h("p", { class: "hint", style: "margin-top:6px" }, `It sends: "${lesson.prompt}"`) : null,
         lesson.watch.length ? h("ol", {}, lesson.watch.map((w) => {
-          const fresh = (e) => e.kind === w.kind && !used.has(e.seq) && (!w.title || (e.title || "").includes(w.title));
-          const hit = ran ? (lessonRun.message.events.find((e) => fresh(e) && e.span === "main") || lessonRun.message.events.find(fresh)) : null;
+          const hit = ran ? lessonStep(lessonRun.message.events, w, used) : null;
           if (hit) used.add(hit.seq);
           return h("li", { class: ran && !hit ? "dim" : "" }, w.say, " ",
             hit ? h("button", { class: "linkish", onclick: () => jumpTo(lessonRun.message, hit.seq) }, `Show step ${hit.seq}`) : null);
@@ -626,6 +625,14 @@ function drawLessons() {
         h("div", { style: "display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px" },
           lesson.concepts.filter((id) => book.byId[id]).map((id) => h("button", { class: "linkish", onclick: () => openConcept(id) }, book.byId[id].term)))) : null);
   }));
+}
+
+// The step a lesson's watch line jumps to: the first (or, with last, the latest) step of that kind whose title contains
+// the watch's title, preferring the main agent's own steps. tests/test_server_evals.py chooses the same way.
+function lessonStep(events, w, used) {
+  let fits = events.filter((e) => e.kind === w.kind && !used.has(e.seq) && (!w.title || (e.title || "").includes(w.title)));
+  if (w.last) fits = fits.reverse();
+  return fits.find((e) => e.span === "main") || fits[0] || null;
 }
 
 function markDone(id) {

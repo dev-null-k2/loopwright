@@ -216,7 +216,7 @@ def test_the_board_draws_exactly_the_stages_the_engine_knows():
     boxes = dict(re.findall(r'id: "(\w+)".*?stages: \[([^\]]*)\]', simple))
     grouped = [stage for stages in boxes.values() for stage in re.findall(r'"(\w+)"', stages)]
     assert sorted(grouped) == sorted(STAGES), "every stage belongs to exactly one box of the simple drawing"
-    assert len(boxes) < 20 < len(STAGES)
+    assert len(boxes) <= 20 < len(STAGES)                     # the simple drawing groups: fewer boxes than stages
     links = re.findall(r'^\s+\["(\w+)", "(\w+)", `', simple, re.M)
     journeys = [key.split(">") for key in re.findall(r'"(\w+>\w+)":', simple)]
     assert links and all(a in boxes and b in boxes for a, b in [*links, *journeys])
@@ -249,9 +249,23 @@ def test_lessons_run_as_written_on_the_scripted_model(tmp_path):
         options = Options.from_dict({**base, "approvals": "approve", **lesson.get("options", {})})
         result = agent.run_turn(lesson["prompt"], session="b" if lesson.get("new_session") else "a", options=options,
                                 approver=lambda request: True, live=[lambda piece: None])      # the cockpit is always watching
-        for watch in lesson["watch"]:       # `title`, when given, pins the step: "tool.run" titled "Ran send_message"
-            assert any(e.kind == watch["kind"] and watch.get("title", "") in e.title for e in result.events), \
-                f"lesson {lesson['id']} promises {watch['kind']} {watch.get('title', '')}".strip()
+        used: set[int] = set()
+        for watch in lesson["watch"]:
+            hit = lesson_step(result.events, watch, used)
+            assert hit, f"lesson {lesson['id']} promises {watch['kind']} {watch.get('title', '')}".strip()
+            used.add(hit.seq)
+            # a link must land on the step its text describes: when the kind happens more than once, the watch says which
+            same = [e for e in result.events if e.kind == watch["kind"] and e.span == hit.span]
+            assert len(same) == 1 or watch.get("title") or watch.get("last") or watch.get("first"), \
+                f"lesson {lesson['id']}: {watch['kind']} happens {len(same)} times; pin the watch with title or last"
+
+
+def lesson_step(events, watch, used):
+    """The step a lesson's watch line jumps to, chosen exactly as the cockpit chooses it (web/js/main.js)."""
+    fits = [e for e in events if e.kind == watch["kind"] and e.seq not in used and watch.get("title", "") in e.title]
+    if watch.get("last"):
+        fits = fits[::-1]
+    return next((e for e in fits if e.span == "main"), None) or next(iter(fits), None)
 
 
 def test_a_phone_on_the_network_needs_the_access_key(tmp_path, monkeypatch):

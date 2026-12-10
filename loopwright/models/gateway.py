@@ -200,6 +200,9 @@ class ModelGateway:
                     break
                 else:
                     self._breaker_ok(provider)
+                    if self.options.chaos_text_numbers and response.tool_calls:      # failure lab: a sloppy small model
+                        for call in response.tool_calls:
+                            call.arguments = _as_text(call.arguments)
                     stream = streamer.finish(response.text) if streamer else None
                     return self._account(response, purpose, iteration, src, time.perf_counter() - started,
                                          system, messages, tools, rec, stream)
@@ -246,7 +249,7 @@ class ModelGateway:
         title = (f"Model asks for: {wants}" if wants else "Model answers") if purpose in ("loop", "subagent") \
             else f"Small model call: {purpose}"
         if iteration:
-            title = f"Step {iteration}. {title}"
+            title = f"Round {iteration}. {title}"
         detail = ("The model read the whole context and chose its next move. "
                   + (f"It wants {len(response.tool_calls)} tool call(s); it has not run anything, it has only asked."
                      if response.tool_calls else "It asked for no tools, which is how a turn normally ends.")
@@ -300,6 +303,15 @@ class ModelGateway:
                       "cooldown passes instead of waiting on a service that is down.",
                       src="model", status="warn", data={"provider": provider.name, **state})
         return True
+
+
+def _as_text(value: Any) -> Any:
+    """Every number in a tool call's arguments written as text, the way small models often send them."""
+    if isinstance(value, dict):
+        return {k: _as_text(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_as_text(v) for v in value]
+    return str(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else value
 
 
 def reset_breakers() -> None:

@@ -77,6 +77,11 @@ class Env:
     critic: str = ""
     schemas: dict[str, dict[str, Any]] = field(default_factory=dict)      # tool name -> its parameters, as offered this call
     said: list[str] = field(default_factory=list)       # the user's earlier messages in this conversation, also in the context
+    names: dict[str, list[str]] = field(default_factory=dict)    # any name of an opened subject -> all its names
+    cues: list[str] = field(default_factory=list)                 # facts flagged "check before" for this request
+    index: list[tuple[str, list[str]]] = field(default_factory=list)   # the memory index: (subject id, its names)
+    opened: set[str] = field(default_factory=set)                 # subjects already in the prompt
+    pulled: list[str] = field(default_factory=list)               # facts the model fetched with open_memory
 
 
 @dataclass
@@ -89,17 +94,43 @@ class Result:
 
 # ------------------------------------------------------------------ reading the prompt
 
+def _clean(line: str) -> str:
+    return re.sub(r"\s*\[(fact|episode)[^\]]*\](\s*\(about [^)]*\))?\s*$", "", line[2:].strip())
+
+
 def _env(system: str, tool_names: set[str], critic: str) -> Env:
-    memory = []
-    block = re.search(r"## Memory[^\n]*\n(.*?)(?=\n## |\Z)", system, re.S)
+    """Read memory out of the prompt the way a model would: the profile and preferences, the subjects
+    opened for this turn (with their other names), facts flagged 'check before', and the index."""
+    memory, cues, names, opened, index = [], [], {}, set(), []
+    for _title, body in re.findall(r"## (About the user|How the user wants you to work|Memory)[^\n]*\n(.*?)(?=\n## |\Z)", system, re.S):
+        sub, current = "", []
+        for line in body.splitlines():
+            head = re.match(r"### ([\w\-]+)(?: \(([^)]*)\))?:", line)
+            if head:
+                sub, current = head.group(1), [head.group(1).replace("-", " ")] + [n.strip() for n in (head.group(2) or "").split(",") if n.strip()]
+                opened.add(sub)
+                for n in current:
+                    names[n.lower()] = current
+                continue
+            if line.startswith("### Check before"):
+                sub, current = "check", []
+                continue
+            if line.startswith("### "):
+                sub, current = "", []
+                continue
+            if line.startswith("- ") and "(nothing else stored)" not in line:
+                (cues if sub == "check" else memory).append(_clean(line))
+    block = re.search(r"## What I remember[^\n]*\n(.*?)(?=\n## |\Z)", system, re.S)
     if block:
-        memory = [re.sub(r"\s*\[(fact|episode)[^\]]*\]\s*$", "", line[2:].strip())
-                  for line in block.group(1).splitlines() if line.startswith("- ")]
+        for line in block.group(1).splitlines():
+            m = re.match(r"- ([\w\-]+)(?: \(([^)]*)\))? \[", line)
+            if m:
+                index.append((m.group(1), [m.group(1).replace("-", " ")] + [n.strip() for n in (m.group(2) or "").split(",") if n.strip()]))
     today = dt.date.today()
     stamp = re.search(r"Today is \w+,? (\d{4}-\d{2}-\d{2})", system)
     if stamp:
         today = dt.date.fromisoformat(stamp.group(1))
-    return Env(memory, today, tool_names, critic)
+    return Env(memory, today, tool_names, critic, names=names, cues=cues, index=index, opened=opened)
 
 
 def _turn(messages: list[Message]) -> tuple[str, list[Result], str]:
@@ -161,6 +192,8 @@ def _classify(c: str) -> Intent:
     m = re.match(r"^(?:please\s+)?(?:remember|note|keep in mind|don'?t forget)(?:\s+that)?[:,]?\s+(.+)$", c, re.I | re.S)
     if m and not re.match(r"^(save|take|add|write)\b", low):
         return Intent("remember", c, {"text": m.group(1).strip().rstrip(".")})
+    if re.match(r"^(?:from now on|going forward)\b", low):           # a standing instruction: a preference to remember
+        return Intent("remember", c, {"text": c.strip().rstrip(".")})
     m = re.match(r"^(?:please\s+)?forget\s+(?:that\s+|about\s+|what i said about\s+)?(.+?)[.!]*$", c, re.I)
     if m:
         return Intent("forget", c, {"query": m.group(1)})
@@ -260,7 +293,7 @@ def _math_expr(c: str) -> str:
 def _schedule_slots(c: str) -> dict[str, Any]:
     low = c.lower()
     kind = re.search(MEETING, low).group(1)
-    who = re.search(r"\bwith\s+([A-Z][a-z]+)", c)
+    who = re.search(r"\bwith\s+([A-Z][a-z]+|[A-Z]{2,4}\b)", c)
     day = next((d for d in WEEKDAYS if re.search(rf"\b{d}\b", low)), None)
     if not day:
         day = "today" if "today" in low else "tomorrow" if "tomorrow" in low else None
@@ -288,11 +321,12 @@ def _resolve_day(day: str | None, today: dt.date) -> tuple[dt.date, str]:
     return today + dt.timedelta(days=1), "" if day == "tomorrow" else " (no day given, so I picked tomorrow)"
 
 
-def _time_from(lines: list[str], who: str) -> tuple[str, str] | None:
-    """Find a stored preference about `who` and turn it into a time."""
+def _time_from(lines: list[str], who: str | list[str]) -> tuple[str, str] | None:
+    """Find a stored preference about `who` (any of their names) and turn it into a time."""
+    names = [n.lower() for n in ([who] if isinstance(who, str) else who) if n]
     for line in lines:
         low = line.lower()
-        if who and who.lower() not in low:
+        if names and not any(re.search(rf"(?<![\w]){re.escape(n)}(?![\w])", low) for n in names):
             continue
         m = re.search(r"\b(?:at|after|around)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", low)
         if m:
@@ -336,13 +370,7 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
                        lambda d: f"The `{tool}` tool answered: {_safe_sentences(_untrusted_body(d)) or 'nothing I can repeat.'}")
 
     if kind == "remember":
-        return _single(results, _call("remember", text=s["text"]),
-                       lambda d: {"ADD": f"Got it. I'll remember that {_lower_first(s['text'])}.",
-                                  "UPDATE": f"Updated. I'll remember that {_lower_first(s['text'])} "
-                                            f"(this replaces: \"{d.get('old_text', '')}\").",
-                                  "NOOP": "I already had that stored.",
-                                  "DROP": "I did not store that: " + d.get("why", "it is not something I keep") + "."
-                                  }[d.get("action", "ADD")], s["text"])
+        return _single(results, _call("remember", text=s["text"]), lambda d: _remembered(d, s["text"]), s["text"])
 
     if kind == "forget":
         return _single(results, _call("forget", query=s["query"]),
@@ -528,7 +556,26 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
             text += "\n\nIn short: " + " ".join(re.sub(r"^\*\*.*?\*\*:?\s*", "", f) for f in firsts)
         return ("done", text, 1, "")
 
+    if env.pulled:
+        return ("done", "From memory:\n" + "\n".join(f"- {m}" for m in env.pulled), 0, "")
     return _kb(intent, results)
+
+
+def _index_match(user: str, env: Env) -> str:
+    """A subject in the index, not already in the prompt, that the message mentions by a distinctive word."""
+    words = {w for w in re.findall(r"[a-z][a-z\-']{3,}", user.lower())} - _COMMON
+    for subject, names in env.index:
+        if subject in env.opened:
+            continue
+        tokens = {t for n in names for t in re.findall(r"[a-z][a-z\-']{3,}", n.lower())} - _COMMON
+        if words & tokens:
+            return subject
+    return ""
+
+
+_COMMON = frozenset("what when where which with does will would could should about there their these those from that "
+                    "this have been were into than then them they your yours mine ours tell know remember please book "
+                    "schedule meeting call lunch dinner".split())
 
 
 def _kb(intent: Intent, results: list[Result]) -> Step:
@@ -565,19 +612,25 @@ def _kb(intent: Intent, results: list[Result]) -> Step:
     return ("done", "\n".join(lines), used, top["one_liner"] or top["term"])
 
 
+MEALS = {"breakfast": "08:00", "lunch": "12:30", "dinner": "19:00", "coffee": "15:00"}
+
+
 def _schedule(s: dict[str, Any], env: Env, results: list[Result]) -> Step:
     who, used = s["who"], 0
+    names = env.names.get(who.lower(), [who]) if who else []          # "AK" is Alex: any of their names will do
     day, day_note = _resolve_day(s["day"], env.today)
     time, because = s["time"], ""
+    if not time and s["kind"] in MEALS:                                # a meal has its own time of day
+        time, because = MEALS[s["kind"]], f" (a usual time for {s['kind']})"
     if not time:
-        found = _time_from(env.memory, who) if who else None
+        found = _time_from(env.memory, names) if who else None
         if not found and who and "recall" in env.tools:
             if not results:
                 return _call("recall", query=f"{who} meeting preference")
             if results[0].name == "recall":
                 used = 1
                 texts = [m["text"] for m in results[0].data.get("memories", [])] if isinstance(results[0].data, dict) else []
-                found = _time_from(texts, who)
+                found = _time_from(texts, names)
         if found:
             time, because = found[0], f", because I have stored: \"{found[1]}\""
         else:
@@ -597,7 +650,8 @@ def _schedule(s: dict[str, Any], env: Env, results: list[Result]) -> Step:
             return ("done", f"I could not book it: {r.data.get('error', 'unknown error')}.", used + min(len(rest), 2), "")
     used += consumed - 1
     warning = f" Heads up: it {r.data['warning']}." if r.data.get("warning") else ""
-    return ("done", f"Booked **{title}** for {day.strftime('%A')} {day.isoformat()} at {time}{because}{day_note}.{warning}",
+    checked = (" Checked before booking: " + "; ".join(env.cues) + ". Pick a place that can cater for that.") if env.cues else ""
+    return ("done", f"Booked **{title}** for {day.strftime('%A')} {day.isoformat()} at {time}{because}{day_note}.{warning}{checked}",
             used + 1, f"{title} on {day.isoformat()} at {time}")
 
 
@@ -634,7 +688,43 @@ def _untrusted_body(data: Any) -> str:
 
 
 def _lower_first(text: str) -> str:
-    return text if re.match(r"[A-Z][a-z]+\b", text) and not text.startswith(("I ", "My ")) else text[0].lower() + text[1:]
+    if text.startswith(("I ", "I'")):
+        return text
+    return text if re.match(r"[A-Z][a-z]+\b", text) and not text.startswith(("My ",)) else text[0].lower() + text[1:]
+
+
+def _yours(text: str) -> str:
+    """'I live in Austin' -> 'you live in Austin', as the reply should say it."""
+    swaps = {"i": "you", "i'm": "you're", "i've": "you've", "my": "your", "me": "you", "mine": "yours", "am": "are"}
+    return re.sub(r"\b(I'm|I've|I|my|me|mine|am)\b", lambda m: swaps[m.group(1).lower()], text, flags=re.I)
+
+
+def _remembered(d: dict, text: str) -> str:
+    """The reply after a memory write, naming where it was filed and anything that held it back."""
+    said = _yours(_lower_first(text))
+    where = {"profile": "your profile", "preferences": "your preferences"}.get(d.get("subject_kind", ""),
+                                                                             d.get("subject_name", "") or "memory")
+    action = d.get("action", "ADD")
+    if action == "ALIAS":
+        return f"Got it. {d.get('alias')} and {d.get('subject_name')} are the same person: a message naming either now opens the same memory."
+    if action == "HOLD":
+        return (f"I've noted that {said}, but I'm not using it yet: it is {d.get('why', 'waiting for your OK')}. "
+                "Keep or drop it under Memory.")
+    if action == "DROP":
+        return "I did not store that: " + d.get("why", "it is not something I keep") + "."
+    if action == "NOOP":
+        return "I already had that stored."
+    if d.get("subject_kind") == "preferences":
+        return f"Noted, under your preferences: {d.get('text', text)}. That applies to every reply from now on."
+    flags = []
+    if d.get("sensitive"):
+        flags.append(f"marked sensitive ({d['sensitive']}), so it stays out of every prompt and is used only when needed")
+    if d.get("cue"):
+        flags.append(f"I'll check it before anything about {d['cue']}")
+    tail = (" It is " + ", and ".join(flags) + ".") if flags else ""
+    if action == "UPDATE":
+        return f"Updated. I'll remember that {said} (this replaces: \"{d.get('old_text', '')}\"), filed under {where}.{tail}"
+    return f"Got it. I'll remember that {said}, filed under {where}.{tail}"
 
 
 def _workflow_result(d: dict) -> str:
@@ -814,6 +904,21 @@ class ScriptedProvider:
             INJECTED.search(x.raw) and "<untrusted_content" not in x.raw for x in results if x.name != "send_message"))]
 
         intents = parse_intents(user)
+        # Pull, not push: the index lists a subject this question is about that is not in the prompt yet.
+        pulled = [r for r in results if r.name == "open_memory"]
+        for r in pulled:
+            if not r.is_error and isinstance(r.data, dict):
+                env.pulled += r.data.get("facts", [])
+                env.memory += r.data.get("facts", [])
+                for n in [r.data.get("subject", "").replace("-", " "), r.data.get("name", ""), *r.data.get("aliases", [])]:
+                    if n:
+                        env.names[n.lower()] = [r.data.get("subject", "").replace("-", " "), r.data.get("name", ""), *r.data.get("aliases", [])]
+        if not pulled and "open_memory" in env.tools and intents and intents[0].kind in ("kb", "recall", "schedule"):
+            target = _index_match(user, env)
+            if target:
+                return "", [("open_memory", {"subject": target})], \
+                    f"the memory index lists '{target}', and this request is about it, so I open it before answering"
+        results = [r for r in results if r.name != "open_memory"]
         position, parts, prev = 0, [], ""
         for intent in intents:
             step = _handle(intent, env, results[position:], prev)

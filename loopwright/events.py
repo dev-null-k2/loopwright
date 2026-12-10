@@ -22,6 +22,7 @@ pieces. The trace keeps one `model.stream` event for the stream as a whole.
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 import uuid
@@ -39,6 +40,8 @@ STAGES: dict[str, tuple[str, str, str]] = {
     "scheduler":   ("Scheduler", "gateway", "loopwright/scheduler.py"),
     "guard_in":    ("Input guardrails", "safety", "loopwright/guardrails.py"),
     "working":     ("Working memory", "memory", "loopwright/memory/store.py"),
+    "profile":     ("Profile and preferences", "memory", "loopwright/memory/subjects.py"),
+    "index":       ("Memory index", "memory", "loopwright/memory/subjects.py"),
     "procedural":  ("Skills (procedural)", "memory", "loopwright/memory/skills.py"),
     "gate":        ("Retrieval gate", "memory", "loopwright/memory/gate.py"),
     "semantic":    ("Semantic memory", "memory", "loopwright/memory/retrieval.py"),
@@ -81,6 +84,7 @@ class Event:
     span: str = "main"       # "main", or "sub:<n>" for a subagent's own steps
     dur_ms: int | None = None
     data: dict[str, Any] = field(default_factory=dict)
+    code: str = ""           # the line that emitted it, "loopwright/toolgate.py:125 _execute", so the cockpit can open it
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -119,13 +123,14 @@ class Recorder:
             raise ValueError(f"unknown stage {stage!r}: add it to events.STAGES")
         if status not in STATUSES:
             raise ValueError(f"unknown status {status!r}")
+        where = _caller()
         with self._lock:
             event = Event(
                 seq=len(self.events) + 1,
                 t_ms=int((time.perf_counter() - self._t0) * 1000),
                 kind=kind, stage=stage, src=src or self._last_stage, title=title,
                 detail=detail, status=status, concept=concept,
-                span=self.span, dur_ms=dur_ms, data=_jsonable(data or {}),
+                span=self.span, dur_ms=dur_ms, data=_jsonable(data or {}), code=where,
             )
             self.events.append(event)
             self._last_stage = stage
@@ -147,6 +152,27 @@ class Recorder:
 
     def find(self, kind: str) -> list[Event]:
         return [e for e in self.events if e.kind == kind]
+
+
+_ROOT = Path(__file__).resolve().parent.parent       # the folder that holds the loopwright package
+
+
+def _caller() -> str:
+    """Where in the code this step happened: the first frame outside this file, as "path:line function".
+    Cheap (no stack walk beyond a few frames) and it lets every step link to the line that produced it."""
+    frame = sys._getframe(2)
+    while frame is not None:
+        path = frame.f_code.co_filename
+        if not path.endswith("events.py"):
+            try:
+                rel = Path(path).resolve().relative_to(_ROOT).as_posix()
+            except ValueError:
+                frame = frame.f_back
+                continue
+            if rel.startswith("loopwright/"):
+                return f"{rel}:{frame.f_lineno} {frame.f_code.co_name}"
+        frame = frame.f_back
+    return ""
 
 
 def new_id() -> str:

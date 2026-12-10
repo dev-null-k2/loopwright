@@ -6,11 +6,11 @@
 //
 // There are two drawings of the same system:
 //
-//   simple     eighteen boxes in three bands. The turn runs left to right
+//   simple     nineteen boxes in three bands. The turn runs left to right
 //              along the top (You, Gateway, Context, Model, Tools), memory
 //              feeds it from below, and LLM-Ops records it at the bottom.
 //              Related stages share a box. This is the one to learn from.
-//   detailed   one box per stage, twenty-eight of them: every mechanism in
+//   detailed   one box per stage, thirty of them: every mechanism in
 //              the harness shown separately, for when you want to see
 //              exactly which one fired.
 //
@@ -50,17 +50,19 @@ export const LAYOUT = {
   procedural:  [C1, 542, "skills: how-to"],
   consolidate: [C2, 542, "distil into facts"],
   kb:          [C3, 542, "handbook search"],
+  index:       [C4, 542, "one line per subject"],
+  profile:     [C4, 632, "always in the prompt"],
 
-  evals:       [C1, 668, "score the turn"],
-  cost:        [C2, 668, "tokens, time, money"],
-  trace:       [C3, 668, "every step, on disk"],
-  release:     [C4, 668, "ship only if it passes"],
+  evals:       [C1, 758, "score the turn"],
+  cost:        [C2, 758, "tokens, time, money"],
+  trace:       [C3, 758, "every step, on disk"],
+  release:     [C4, 758, "ship only if it passes"],
 };
 
 const ZONES = [
   [184, 22, 738, 372, "Harness: everything around the model"],
-  [184, 418, 738, 192, "Memory: what persists"],
-  [184, 634, 738, 100, "LLM-Ops: how it is kept good"],
+  [184, 418, 738, 282, "Memory: what persists"],
+  [184, 724, 738, 100, "LLM-Ops: how it is kept good"],
 ];
 
 // The lines drawn at rest. A step between two boxes with no line here still
@@ -71,7 +73,7 @@ const EDGES = [
   ["context", "model"], ["model", "checkpoint"], ["model", "toolgate"], ["toolgate", "human"],
   ["toolgate", "tools"], ["tools", "guard_tool"], ["guard_tool", "model"], ["tools", "subagent"],
   ["model", "critic"], ["critic", "guard_out"], ["guard_out", "reply"], ["reply", "gateway"],
-  ["consolidate", "semantic"], ["semantic", "episodic"], ["semantic", "kb"],
+  ["consolidate", "semantic"], ["semantic", "episodic"], ["semantic", "kb"], ["profile", "index"],
   ["evals", "cost"], ["cost", "trace"], ["trace", "release"],
 ];
 
@@ -104,6 +106,7 @@ const SIMPLE_NODES = [
   { id: "facts", x: X[3], y: ROW.m, label: "Facts", sub: "semantic, plus handbook", pillar: "memory", stages: ["semantic", "kb"] },
   { id: "episodes", x: X[4], y: ROW.m, label: "Episodes", sub: "episodic: what happened", pillar: "memory", stages: ["episodic"] },
   { id: "gate", x: 486, y: BUS - 20, w: 138, h: 40, label: "Retrieval gate", sub: "search memory at all?", pillar: "memory", stages: ["gate"], small: true },
+  { id: "always", x: 300, y: BUS - 20, w: 150, h: 40, label: "Profile + index", sub: "always in the prompt", pillar: "memory", stages: ["profile", "index"], small: true },
 
   { id: "evals", x: X[0], y: ROW.o, label: "Evals", sub: "was this turn good?", pillar: "ops", stages: ["evals"] },
   { id: "cost", x: X[1], y: ROW.o, label: "Receipt", sub: "tokens, time, cost", pillar: "ops", stages: ["cost"] },
@@ -144,7 +147,7 @@ const SIMPLE_DECOR = [
   `M${mid(0)} ${ROW.m}V${BUS}H${mid(2)}`, `M${mid(1)} ${ROW.m}V${BUS}`,       // conversation and skills: always loaded
   `M${mid(2)} ${BUS}H${mid(4)}V${ROW.m}`, `M${mid(3)} ${BUS}V${ROW.m}`,       // facts and episodes: through the gate
 ];
-const ON_BUS = { context: [mid(2), ROW.a + BH], working: [mid(0), ROW.m], skills: [mid(1), ROW.m], gate: [555, BUS],
+const ON_BUS = { context: [mid(2), ROW.a + BH], working: [mid(0), ROW.m], skills: [mid(1), ROW.m], gate: [555, BUS], always: [375, BUS],
                  facts: [mid(3), ROW.m], episodes: [mid(4), ROW.m] };
 const busPath = (a, b) => `M${ON_BUS[a][0]} ${ON_BUS[a][1]}V${BUS}H${ON_BUS[b][0]}V${ON_BUS[b][1]}`;
 const fromLoop = (b) => `M${X[4] + BW} 95H927V${BUS}H${ON_BUS[b][0]}V${ON_BUS[b][1]}`;      // a tool reaching into memory
@@ -155,6 +158,7 @@ const SIMPLE_TRAVEL = {
   "door>working": `M${X[1] + BW} 95H${mid(2)}V${BUS}H${mid(0)}V${ROW.m}`,     // through Context, down the trunk, into memory
   "door>skills": `M${X[1] + BW} 95H${mid(2)}V${BUS}H${mid(1)}V${ROW.m}`,
   "door>gate": `M${X[1] + BW} 95H${mid(2)}V${BUS}H555`,
+  "door>always": `M${X[1] + BW} 95H${mid(2)}V${BUS}H375`,
   "door>workflow": `M${X[1] + BW} 95H690V${ROW.b}`,
   "tools>you": overTheTop(0), "tools>door": overTheTop(1),
   "reply>working": `M250 ${ROW.b + BH}V265H${mid(0)}V${ROW.m}`,
@@ -166,7 +170,7 @@ const SIMPLE_TRAVEL = {
 
 const DETAILED = (() => {
   const nodes = Object.entries(LAYOUT).map(([id, [x, y, sub]]) => ({ id, x, y, w: W, h: H, sub, stages: [id] }));
-  return { name: "detailed", viewBox: "0 0 940 750", nodes, zones: ZONES, decor: [], travel: {}, hops: "any", worker: "subagent",
+  return { name: "detailed", viewBox: "0 0 940 840", nodes, zones: ZONES, decor: [], travel: {}, hops: "any", worker: "subagent",
            links: EDGES.map(([a, b]) => [a, b, DETOURS[`${a}>${b}`] || null]) };
 })();
 const SIMPLE = { name: "simple", viewBox: "0 0 944 580", zones: SIMPLE_ZONES, decor: SIMPLE_DECOR, travel: SIMPLE_TRAVEL,

@@ -51,6 +51,7 @@ class Options:
     # ---- memory
     memory: bool = True             # long-term memory on/off (ablation)
     gate: str = "rules"             # rules | model | always | never
+    memory_index: bool = True       # the one-line-per-subject index in every prompt, and open_memory (ablation)
     consolidate_every: int = 3      # background write after N user messages
     embedder: str = "hash"          # hash | auto | ollama:<model> | openai:<model>  (memory/embedders.py)
     rerank: str = "off"             # off | model | endpoint: a second look at the knowledge-base results
@@ -68,6 +69,7 @@ class Options:
     chaos_model_failures: int = 0   # fail the first N model calls (failure lab)
     chaos_tool_failures: int = 0    # fail the first N tool calls (failure lab)
     chaos_seed: int = 0             # shifts which calls fail
+    chaos_text_numbers: bool = False  # the model sends numbers as text ("3"), as small models do (failure lab)
     fast: bool = False              # skip backoff sleeps (tests and evals)
 
     @classmethod

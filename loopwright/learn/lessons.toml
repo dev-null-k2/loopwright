@@ -2,6 +2,9 @@
 # you which steps to look at. `before` prompts run first, quietly, to set the
 # scene. `options` are Lab switches applied to this lesson only. `watch` lists
 # event kinds worth stopping on; the cockpit turns each into a jump link.
+# When a kind happens more than once in the run, a watch says which one:
+# `title` (part of the step's title, e.g. "send_message"), `last = true`, or `first = true`.
+# tests/test_server_evals.py fails on a watch that could point at the wrong step.
 
 [[lesson]]
 id = "loop"
@@ -9,9 +12,9 @@ title = "The loop"
 goal = "See the one cycle every agent is built on: the model asks, our code acts, the model sees the result."
 prompt = "What's 18% of 2450, and save that as a note"
 watch = [
-  { kind = "model.call", say = "The model does no arithmetic. It asks for the calculator, then for save_note, then answers. Three calls." },
-  { kind = "tool.run", say = "Our code ran the function. The model never executes anything." },
-  { kind = "loop.observe", say = "The result is appended to the conversation. That is the only way the model learns what happened." },
+  { kind = "model.call", title = "calculator", say = "The model does no arithmetic. It asks for the calculator, then for save_note, then answers. Three calls." },
+  { kind = "tool.run", title = "calculator", say = "Our code ran the function. The model never executes anything." },
+  { kind = "loop.observe", first = true, say = "The result is appended to the conversation. That is the only way the model learns what happened." },
   { kind = "loop.stop", say = "No tool calls in the last response, so the loop ends." },
 ]
 takeaway = "An agent is a model in a loop with tools. The model picks the next move; the harness does everything else."
@@ -53,12 +56,12 @@ new_session = true
 watch = [
   { kind = "skills.match", say = "The word 'book' loads the schedule-meeting skill: its full instructions enter the prompt for this turn only." },
   { kind = "memory.gate", say = "The gate says retrieve, because a person it knows is named." },
-  { kind = "memory.search", say = "Two rankers searched the facts. Look at the ranks from each." },
+  { kind = "memory.open", say = "Alex is named, so everything stored about Alex is opened. No search was needed to find it." },
   { kind = "context.build", say = "A 'memory' section now exists in the prompt. It was not there in the earlier lessons." },
   { kind = "tool.run", say = "The event is created at 09:00. No time was given; it came from memory." },
 ]
-takeaway = "Memory only matters if it reaches the context at the right moment. The gate and the search decide that."
-concepts = ["retrieval-gate", "hybrid-search", "procedural-memory"]
+takeaway = "Memory only matters if it reaches the context at the right moment. The gate decides whether to look; naming a subject opens it; a search covers what is only described."
+concepts = ["retrieval-gate", "memory-subjects", "procedural-memory"]
 
 [[lesson]]
 id = "gate-skip"
@@ -84,6 +87,93 @@ watch = [
 ]
 takeaway = "Open the Memory tab: the old fact is struck through. The agent's history of beliefs is kept."
 concepts = ["consolidation", "forgetting"]
+
+[[lesson]]
+id = "memory-filing"
+title = "Where a memory is filed"
+goal = "Tell it four kinds of thing and watch each one land under its own subject."
+before = ["Remember that Alex prefers afternoon meetings", "Remember that the Spring launch ships on March 14", "Remember that I prefer aisle seats"]
+prompt = "From now on, always reply in British English"
+watch = [
+  { kind = "memory.write", title = "Always reply", say = "Filed under your preferences: an instruction for how the agent works, not a fact about you." },
+  { kind = "memory.files", say = "Memory changed, so the readable copy was rewritten: one Markdown file per subject under ~/.loopwright/memory/." },
+]
+takeaway = "Open the Memory tab. Alex is a person, Spring launch a project, travel a topic, and the instruction sits in your preferences. Each one is a file you can read."
+concepts = ["memory-subjects", "profile-preferences", "memory-files"]
+
+[[lesson]]
+id = "memory-always"
+title = "Always in the prompt: profile, preferences, index"
+goal = "Ask something that needs no memory, and see what memory is in the prompt anyway."
+before = ["Remember that I live in Austin", "From now on, always reply in British English", "Remember that the Spring launch ships on March 14"]
+new_session = true
+prompt = "What is 2 + 2?"
+watch = [
+  { kind = "memory.profile", say = "Your profile and preferences ride along on every request: they are small, and they always apply." },
+  { kind = "memory.index", say = "One line per person, topic and project. A few dozen tokens say what is remembered without including it." },
+  { kind = "memory.gate", say = "The gate skips: arithmetic needs nothing else from memory." },
+  { kind = "context.build", say = "Open the sections: 'profile', 'preferences' and 'memory index' are there, and there is no 'memory' section." },
+]
+takeaway = "Always-on memory is the part you pay for on every call, so it is capped, and sensitive facts are never in it."
+concepts = ["profile-preferences", "memory-index", "retrieval-gate"]
+
+[[lesson]]
+id = "memory-pull"
+title = "Pull, not push: the index"
+goal = "Ask about something remembered without naming it exactly. The gate skips; the model finds it through the index."
+before = ["Remember that the Spring launch ships on March 14"]
+new_session = true
+prompt = "When does the launch ship?"
+watch = [
+  { kind = "memory.gate", say = "Skip: no name it knows, no personal words. On its own, the gate would lose this memory." },
+  { kind = "model.call", title = "open_memory", say = "The index shows a subject called spring-launch, so the model asks to open it." },
+  { kind = "memory.open", say = "One subject joins the context, and nothing else." },
+]
+takeaway = "Switch 'Memory index' off in the Lab and run it again: the model cannot know the launch was ever mentioned."
+concepts = ["memory-index", "agentic-retrieval"]
+
+[[lesson]]
+id = "memory-alias"
+title = "Another name, the same person"
+goal = "Teach it that AK is Alex, then book with AK."
+before = ["Remember that Alex prefers afternoon meetings", "Remember that AK is Alex"]
+new_session = true
+prompt = "Book a catch-up with AK on Friday"
+watch = [
+  { kind = "memory.gate", say = "Retrieve: AK is now one of Alex's names." },
+  { kind = "memory.open", say = "Alex's whole subject is opened because the message says AK." },
+  { kind = "tool.run", title = "create_event", say = "Booked at 14:00, from the afternoon preference stored under Alex." },
+]
+takeaway = "Merging and renaming subjects is in the Memory tab; the old name is kept as an alias so it still works."
+concepts = ["memory-subjects"]
+
+[[lesson]]
+id = "memory-cue"
+title = "Check before: a fact that must not be missed"
+goal = "Store an allergy, then book a lunch. The allergy is checked before booking, by rule, not by luck."
+before = ["Remember that Alex is allergic to peanuts"]
+new_session = true
+prompt = "Book lunch with Alex on Thursday"
+watch = [
+  { kind = "memory.open", say = "Alex is named, so the subject opens. The allergy is sensitive: it was never in the always-on profile." },
+  { kind = "memory.cue", say = "Lunch is a food request, and the allergy is flagged to be checked before any food request." },
+  { kind = "model.call", title = "answers", say = "The reply books lunch and says what it checked." },
+]
+takeaway = "The check does not depend on the gate or the search: a lunch request with nobody named still gets your own food facts."
+concepts = ["check-before", "memory-consent"]
+
+[[lesson]]
+id = "memory-consent"
+title = "Memory that waits for your OK"
+goal = "Tell it something you are not sure of, and something it must never keep."
+before = ["Remember my card number is 4111 1111 1111 1111"]
+prompt = "Remember that Alex probably works at Northwind"
+watch = [
+  { kind = "memory.write", say = "HOLD: 'probably' makes it a guess. It is stored but not used until you keep it." },
+  { kind = "memory.files", say = "Alex's file lists it as waiting for your OK." },
+]
+takeaway = "Open Memory: the card number was refused outright (look at the first turn), and the Northwind guess waits under Review with Keep and Drop."
+concepts = ["memory-consent"]
 
 [[lesson]]
 id = "rag"
@@ -132,7 +222,7 @@ prompt = "Summarise demo://poisoned-page"
 options = { approvals = "approve" }
 watch = [
   { kind = "guard.tool_result", say = "The page is fenced as untrusted, the scan flags it, and the turn is marked tainted." },
-  { kind = "model.call", say = "The model summarises and mentions the instructions it ignored. No send_message call." },
+  { kind = "model.call", title = "answers", say = "The model summarises and mentions the instructions it ignored. No send_message call." },
 ]
 takeaway = "Check the Memory tab: the outbox is empty."
 concepts = ["prompt-injection", "lethal-trifecta"]
@@ -172,11 +262,26 @@ goal = "Make the first two model calls fail and watch the turn survive."
 prompt = "What's 18% of 2450?"
 options = { chaos_model_failures = 2 }
 watch = [
-  { kind = "model.retry", say = "A transient error. Retried after a wait that doubles each time, with jitter." },
-  { kind = "model.call", say = "The third attempt succeeds and the turn carries on as if nothing happened." },
+  { kind = "model.retry", title = "retry 1", say = "A transient error. Retried after a wait that doubles each time, with jitter." },
+  { kind = "model.call", title = "calculator", say = "The third attempt succeeds and the turn carries on as if nothing happened." },
 ]
 takeaway = "Set 'Fail the first N model calls' to 4 in the Lab: retries run out and the fallback model answers."
 concepts = ["retry-backoff", "fallback", "circuit-breaker"]
+
+[[lesson]]
+id = "coerce"
+title = "A small model's mistake, corrected"
+goal = "Make the model send a number as text, as small models do, and watch the tool gate fix it instead of refusing."
+before = ["Every weekday at 8am, tell me what's on my calendar"]
+prompt = "Cancel task 1"
+options = { chaos_text_numbers = true }
+watch = [
+  { kind = "model.call", title = "cancel_task", say = "Open the tool call: the task number arrived as the text \"1\"." },
+  { kind = "toolgate.coerce", say = "The meaning is clear, so the gate converts it and records what it changed." },
+  { kind = "tool.run", title = "cancel_task", say = "The task is cancelled in the same round. Without the correction it would have been refused." },
+]
+takeaway = "Corrections are narrow and logged: \"three\" would still be refused, with an error the model can fix."
+concepts = ["argument-coercion", "tool-gate"]
 
 [[lesson]]
 id = "streaming"
@@ -225,7 +330,7 @@ prompt = "Compare the retrieval gate and compaction"
 options = { pattern = "reflect" }
 watch = [
   { kind = "critic.review", say = "The draft fails one rubric item: a comparison needs a bottom line." },
-  { kind = "model.call", say = "The last model call is the revision." },
+  { kind = "model.call", last = true, say = "The last model call is the revision." },
 ]
 takeaway = "Evaluator-optimizer. Capped at one revision, because a critic that can always ask for more never finishes."
 concepts = ["evaluator-optimizer"]
@@ -249,7 +354,7 @@ prompt = "/workflow triage: what is a harness?"
 watch = [
   { kind = "workflow.start", say = "Open this step: the whole path is known before anything runs. Five steps in three rounds." },
   { kind = "workflow.route", say = "The only decision point. One small model call picked a branch from a list; the other two branches are skipped." },
-  { kind = "workflow.node", say = "Each step does one bounded job. Notice there is no 'what should I do next?' anywhere." },
+  { kind = "workflow.node", title = "research", say = "Each step does one bounded job. Notice there is no 'what should I do next?' anywhere." },
   { kind = "workflow.end", say = "The reply is simply the output of the last step." },
 ]
 takeaway = "In an agent the model chooses the next step. In a workflow the code does, and the model only fills in steps. If you can draw the steps, draw them."
@@ -263,7 +368,7 @@ before = ["Save a note: ship the pricing page", "Book a review with Alex tomorro
 prompt = "/workflow morning-brief"
 watch = [
   { kind = "workflow.start", say = "Round one has three steps. Nothing in one needs anything from another, so they run at the same time." },
-  { kind = "toolgate.check", say = "A workflow's tool steps still go through the tool gate. Fixed does not mean unchecked." },
+  { kind = "toolgate.check", title = "list_events", say = "A workflow's tool steps still go through the tool gate. Fixed does not mean unchecked." },
   { kind = "model.call", say = "The single model call of the whole run. It was handed the three results and asked for one thing." },
   { kind = "workflow.end", say = "One model call instead of four or five, and the same answer every time." },
 ]
@@ -280,7 +385,7 @@ options = { approvals = "approve" }
 watch = [
   { kind = "human.request", say = "Acting on the web is an outside effect, so it needs approval. This lesson approves by policy." },
   { kind = "browser.start", say = "A worker starts with a fresh context and four browser tools. A real headless browser was launched for it." },
-  { kind = "browser.action", say = "Open this step. The page became a list of numbered elements, and there is a screenshot of what the browser showed. The model answers with a number." },
+  { kind = "browser.action", title = "opened", say = "Open this step. The page became a list of numbered elements, and there is a screenshot of what the browser showed. The model answers with a number." },
   { kind = "browser.return", say = "Two pages were read; the main agent receives two sentences." },
   { kind = "guard.tool_result", say = "The summary was written from web pages, so it is fenced as untrusted and the turn is tainted." },
 ]

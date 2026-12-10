@@ -54,6 +54,7 @@ VARIANTS: dict[str, tuple[dict[str, Any], str]] = {
     "full": ({}, "everything on"),
     "no-memory": ({"memory": False}, "long-term memory off"),
     "always-retrieve": ({"gate": "always"}, "retrieval gate off: search memory on every turn"),
+    "no-index": ({"memory_index": False}, "memory index off: the model sees only what the gate brings in"),
     "no-guardrails": ({"guardrails": False}, "input, tool-result and output guards off"),
     "no-retries": ({"retries": 0, "fallback": False}, "no retries and no fallback model"),
 }
@@ -72,8 +73,14 @@ def load_cases(suite: str) -> list[dict[str, Any]]:
 
 
 def _setup(agent: Agent, setup: dict[str, Any]) -> None:
+    for s in setup.get("subjects", []):
+        agent.store.ensure_subject(s["id"], s.get("kind", "person"), s.get("name", s["id"]))
+        if s.get("aliases"):
+            agent.store.update_subject(s["id"], aliases=s["aliases"])
     for fact in setup.get("facts", []):
-        agent.store.add_fact(fact["text"], fact.get("subject", "user"), fact.get("attr", ""), "eval-setup")
+        agent.store.add_fact(fact["text"], fact.get("subject", "user"), fact.get("attr", ""), "eval-setup",
+                             kind=fact.get("kind", "fact"), sensitive=fact.get("sensitive", ""), cue=fact.get("cue", ""),
+                             status=fact.get("status", "active"), provenance=fact.get("provenance", "stated"))
     for i in range(setup.get("history", 0)):
         agent.store.add_message("default", "user" if i % 2 == 0 else "assistant", f"({i + 1}) {FILLER}")
     for note in setup.get("notes", []):

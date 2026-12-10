@@ -602,7 +602,7 @@ The starter case passes, and it would pass just as well with memory switched off
 
 Add checks to "expect" that are only true if the remembered fact was used. The ones you need:
 
-- {"event": {"kind": "memory.search", "status": "ok"}}: long-term memory was searched and found something.
+- {"memory_reached": "afternoon"}: the remembered fact reached what the model saw, by whichever path (opened by name, searched, pulled).
 - {"tool_args": {"tool": "create_event", "contains": {"time": "14:00"}}}: the calendar tool was called with these arguments.
 - {"reply_contains": "afternoon"}: the reply mentions this.
 
@@ -612,7 +612,7 @@ interview = "There are no evals; where do you start? With a handful of cases tak
 hints = [
   "Keep the check that a meeting was booked, and add one that depends on the fact: the time it was booked for.",
   "The fact is 'afternoon meetings', which the agent turns into 14:00. So: {\"tool_args\": {\"tool\": \"create_event\", \"contains\": {\"time\": \"14:00\"}}}.",
-  "With memory off there is no memory.search event at all, so {\"event\": {\"kind\": \"memory.search\", \"status\": \"ok\"}} also has teeth.",
+  "With memory off the fact never reaches the prompt, so {\"memory_reached\": \"afternoon\"} also has teeth.",
 ]
 debrief = "You wrote a regression test for memory and proved it has teeth with an ablation. The Evals tab does the same for the whole suite: the 'no-memory' row is where your case would turn red. The cockpit's 'Save as eval case' button under any reply turns a real conversation into a case like this one."
 starter = '''
@@ -638,7 +638,7 @@ CASE = {
     ],
     "expect": [
         {"tool_called": "create_event"},
-        {"event": {"kind": "memory.search", "status": "ok"}},
+        {"memory_reached": "afternoon"},
         {"tool_args": {"tool": "create_event", "contains": {"time": "14:00", "date": "2026-11-13"}}},
     ],
 }

@@ -48,6 +48,7 @@ from loopwright.events import Event, Live, Recorder, Sink, new_id, write_trace
 from loopwright.loop import LoopResult, run_loop
 from loopwright.memory import embedders
 from loopwright.memory import gate as gate_mod
+from loopwright.memory import subjects as subj
 from loopwright.memory.consolidation import consolidate
 from loopwright.memory.retrieval import Hit
 from loopwright.memory.skills import load_skills, match_skills
@@ -105,6 +106,11 @@ class _Turn:
     trigger: dict[str, Any] | None = None      # set when a scheduled task started this turn
     empty_reply: bool = False
     workers: int = 0
+    profile: list[dict[str, Any]] = field(default_factory=list)       # memory: always in the prompt
+    preferences: list[dict[str, Any]] = field(default_factory=list)
+    index_text: str = ""
+    opened: list[tuple[dict[str, Any], str, list[dict[str, Any]]]] = field(default_factory=list)   # (subject, name matched, facts)
+    cued: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
 
 class Agent:
@@ -169,7 +175,7 @@ class Agent:
         t = self._begin(state["message"], state["session"], options or Options.from_dict(state["options"]),
                         sinks, approver, turn_id, live)
         t.system, t.messages, t.resumed_from = state["system"], state["messages"], step
-        t.rec.emit("checkpoint.resume", "checkpoint", f"Resumed from the checkpoint after step {step}",
+        t.rec.emit("checkpoint.resume", "checkpoint", f"Resumed from the checkpoint after round {step}",
                    "Durable execution. The loop's state was saved after every round, so a turn that died "
                    "(a crash, a deploy, a provider outage) picks up where it stopped instead of starting over. "
                    "Tool calls that already ran are not run again: their results are in the saved conversation, "
@@ -190,7 +196,8 @@ class Agent:
         gateway = ModelGateway(options, rec, home=self.home, providers=list(self._providers) if self._providers else None)
         state = TurnState(chaos_left=options.chaos_tool_failures)
         tools = ToolContext(self.store, self.home, rec, options, self.now)
-        off = self.disabled_tools + ([] if options.memory else ["recall", "remember", "forget"])
+        off = self.disabled_tools + ([] if options.memory else ["recall", "remember", "forget", "open_memory"]) \
+            + ([] if options.memory_index else ["open_memory"])
         registry = self.registry.without(off)
         gate = ToolGate(registry, tools, options, rec, state, approver)
         t = _Turn(message, session, options, rec, gateway, state, tools, registry, gate, time.perf_counter())
@@ -255,17 +262,18 @@ class Agent:
         # 5-6 ---- the retrieval gate, then retrieval
         t.memories = self._retrieve(t)
         # 7 ---- context
+        memory = ctx_mod.MemoryView(t.profile, t.preferences, t.index_text if opts.memory_index else "", t.opened, t.cued)
         built = ctx_mod.build(t.message, summary=summary, history=history, skills=skills,
                               active=[s for s, _ in matched], memories=t.memories,
                               tool_schemas=t.registry.schemas(), now=self.now(), guardrails=opts.guardrails,
-                              identity=ctx_mod.load_identity(self.home))
+                              identity=ctx_mod.load_identity(self.home), memory=memory)
         # 8 ---- planner (optional)
         if opts.pattern == "plan":
             plan = patterns.make_plan(t.gateway, built.system, built.messages, rec)
             built = ctx_mod.build(t.message, summary=summary, history=history, skills=skills,
                                   active=[s for s, _ in matched], memories=t.memories,
                                   tool_schemas=t.registry.schemas(), now=self.now(), guardrails=opts.guardrails, plan=plan,
-                                  identity=ctx_mod.load_identity(self.home))
+                                  identity=ctx_mod.load_identity(self.home), memory=memory)
         t.system, t.messages = built.system, built.messages
         pct = round(100 * built.total / max(opts.context_budget, 1))
         rec.emit("context.build", "context", f"Context assembled: about {built.total:,} tokens ({pct}% of budget)",
@@ -278,24 +286,105 @@ class Agent:
                      "tool_count": len(t.registry.names()), "total": built.total, "budget": opts.context_budget, "pct": pct})
 
     def _retrieve(self, t: _Turn) -> list[Hit]:
+        """Memory reaches the prompt four ways, in this order: the profile and preferences (always), the
+        index (always: one line per subject), the subjects the message names (opened whole), and a search
+        (only when the gate says the message needs one). Facts flagged 'check before' join whenever the
+        message is that kind of request."""
         rec, opts = t.rec, t.options
         if not opts.memory:
             rec.emit("memory.gate", "gate", "Long-term memory is off", "Memory is switched off for this turn (ablation).",
                      src="procedural", status="skip", data={"retrieve": False, "mode": "off"})
             return []
-        decision = gate_mod.decide(t.message, self.store.subjects(), opts.gate,
+        store, turn = self.store, rec.turn_id
+        # ---- always: who the user is, and how they want the agent to work
+        t.profile, t.preferences = subj.always_on(store)
+        always_ids = [f["id"] for f in t.profile + t.preferences]
+        held = sum(1 for f in store.facts_about("user") + store.facts_about("preferences") if f["sensitive"])
+        text = subj.section_text("", t.profile + t.preferences)
+        rec.emit("memory.profile", "profile",
+                 f"Profile and preferences: {len(t.profile)} + {len(t.preferences)} fact(s), about {subj.tokens(text)} tokens"
+                 if always_ids else "No profile or preferences stored yet",
+                 "Who the user is and how they want the agent to work apply to every request, so they go into every "
+                 "prompt without a search. They are kept short for that reason"
+                 + (f"; {held} sensitive fact(s) about the user stay out of it and are added only when needed." if held else "."),
+                 src="procedural", status="ok" if always_ids else "skip",
+                 data={"profile": [f["text"] for f in t.profile], "preferences": [f["text"] for f in t.preferences],
+                       "tokens": subj.tokens(text), "sensitive_held_back": held})
+        store.log_uses(always_ids, turn, "always")
+        # ---- the index: what exists, one line each
+        if opts.memory_index:
+            t.index_text, rows = subj.index(store)
+            behind = sum(r["facts"] for r in rows)
+            all_text = subj.section_text("", [f for f in store.facts() if f["subject"] not in ("user", "preferences")])
+            rec.emit("memory.index", "index",
+                     f"Memory index: {len(rows)} subject(s), about {subj.tokens(t.index_text)} tokens" if rows else "Memory index is empty",
+                     "One line per person, topic and project the agent remembers, always in the prompt. It tells the "
+                     "model what exists without paying for every fact: a subject is opened only when the message names it "
+                     "or the model asks for it with open_memory."
+                     + (f" Here {behind} fact(s) stand behind {subj.tokens(t.index_text)} tokens of index, against about "
+                        f"{subj.tokens(all_text)} to include them all." if rows else ""),
+                     src="profile", status="ok" if rows else "skip",
+                     data={"lines": t.index_text.splitlines(), "subjects": len(rows), "facts_behind": behind,
+                           "tokens": subj.tokens(t.index_text), "tokens_if_all": subj.tokens(all_text)})
+        else:
+            rec.emit("memory.index", "index", "Memory index is off", "The index is switched off for this turn (ablation): "
+                     "the model cannot see what is remembered, only what the gate brings in.",
+                     src="profile", status="skip", data={"off": True})
+        # ---- the gate: does this message need more than that?
+        decision = gate_mod.decide(t.message, store.subjects(), opts.gate,
                                    t.gateway.small("gate") if opts.gate == "model" else None)
         rec.emit("memory.gate", "gate",
                  f"Gate: {'retrieve' if decision.retrieve else 'skip'} ({decision.reason})",
                  "Before touching any store, one cheap decision: does this message need what the agent remembers "
                  "about this person? Retrieving on every turn is slower and pulls loosely related memories into "
                  "the prompt, where they bias the answer.",
-                 src="procedural", status="ok" if decision.retrieve else "skip",
+                 src="index" if opts.memory_index else "procedural", status="ok" if decision.retrieve else "skip",
                  data={"retrieve": decision.retrieve, "query": decision.query, "reason": decision.reason, "mode": decision.mode})
+        # ---- subjects the message names, opened whole
+        seen = set(always_ids)
+        if decision.retrieve:
+            for s, name in subj.mentioned(store, t.message):
+                facts = [f for f in subj.opened(store, s["id"]) if f["id"] not in seen]
+                how = "name" if name.lower() in (s["id"].replace("-", " "), s["name"].lower()) else "alias"
+                block = subj.section_text("", facts)
+                rec.emit("memory.open", "semantic", f"Opened {s['id']} (the message says \"{name}\")",
+                         ("The message names this subject" + (f" by another of its names ({name})" if how == "alias" else "")
+                          + f", so everything stored about it joins the prompt: {len(facts)} fact(s), about "
+                          f"{subj.tokens(block)} tokens. Subjects nobody named stay closed."),
+                         src="gate", data={"subject": s["id"], "name": s["name"], "aliases": s["aliases"], "matched": name,
+                                           "matched_by": how, "facts": [{"id": f["id"], "text": f["text"], "sensitive": f["sensitive"]} for f in facts],
+                                           "tokens": subj.tokens(block)})
+                store.count_use([f["id"] for f in facts])
+                store.log_uses([f["id"] for f in facts], turn, f"open:{how}")
+                seen.update(f["id"] for f in facts)
+                t.opened.append((s, name, facts))
+        # ---- check before: facts that must not be missed for this kind of request
+        named = {s["id"] for s, _, _ in t.opened}
+        cues = subj.cued(store, t.message, named)
+        if cues:
+            kinds = sorted({c for c, _ in cues})
+            fresh = [f for _, f in cues if f["id"] not in seen]
+            rec.emit("memory.cue", "gate", f"Check before {', '.join(kinds)}: {len(cues)} fact(s) flagged",
+                     "This message is a request about " + " and ".join(kinds) + ", and some stored facts are flagged to be "
+                     "checked before any such request. They are put in front of the model under their own heading, "
+                     "whatever the gate decided: a fact like an allergy must not depend on a search happening to find it."
+                     + (f" {len(fresh)} of them were not in the prompt until now." if fresh else " They were already in the prompt; "
+                        "the heading makes sure they are read as a check, not as background."),
+                     src="gate", status="warn",
+                     data={"cues": kinds, "added": [f["id"] for f in fresh],
+                           "facts": [{"id": f["id"], "text": f["text"], "subject": f["subject"],
+                                      "cue": c, "sensitive": f["sensitive"]} for c, f in cues]})
+            store.log_uses([f["id"] for _, f in cues], turn, "cue")
+            seen.update(f["id"] for _, f in cues)
+            t.cued = cues
+        if t.profile or t.preferences or t.opened or t.cued:
+            t.state.private_read = True
         if not decision.retrieve:
             return []
         report: dict[str, Any] = {}
-        facts = self.store.search_facts(decision.query, k=5, embedder=opts.embedder, report=report, question=t.message)
+        facts = store.search_facts(decision.query, k=5, embedder=opts.embedder, report=report, question=t.message,
+                                   exclude=seen)
+        store.log_uses([int(h.id.split(":")[1]) for h in facts], turn, "search")
         embedders.emit(rec, report, "semantic", src="gate")
         rec.emit("memory.search", "semantic", f"Semantic memory: {len(facts)} fact(s) found",
                  "Facts are searched two ways at once: BM25 for exact words and vectors for similarity, merged by "
@@ -318,8 +407,8 @@ class Agent:
             self.store.save_checkpoint(t.rec.turn_id, step, {
                 "message": t.message, "session": t.session, "options": t.options.to_dict(),
                 "system": t.system, "messages": messages})
-            t.rec.emit("checkpoint.save", "checkpoint", f"Checkpoint after step {step}",
-                       "The loop's whole state (prompt and conversation) is saved after every round. If the "
+            t.rec.emit("checkpoint.save", "checkpoint", f"Checkpoint after round {step}",
+                       "The loop's whole state (prompt and conversation) is saved after every round of the loop. If the "
                        "process dies now, `loopwright resume` continues from here.",
                        src="model", data={"step": step, "messages": len(messages)})
 
@@ -396,6 +485,19 @@ class Agent:
                 done = consolidate(self.store, t.session, rec, every=t.options.consolidate_every, small_model=small)
                 t.written = done.get("ADD", 0) + done.get("UPDATE", 0) if done.get("ran") else 0
         t.written += sum(1 for e in rec.find("memory.write") if e.data.get("action") in ("ADD", "UPDATE"))
+        changed = [e for e in rec.events if (e.kind in ("memory.write", "consolidate.resolve")
+                                             and e.data.get("action") in ("ADD", "UPDATE", "HOLD", "ALIAS"))
+                   or e.kind == "memory.forget"]
+        if changed:
+            touched = sorted({e.data.get("subject") or "" for e in changed} - {""})
+            files = subj.mirror(self.store, self.home)
+            mine = [f for f in files if any(f.endswith(f"/{s}.md") or f.endswith(f"memory/{'profile' if s == 'user' else s}.md")
+                                            for s in touched)]
+            rec.emit("memory.files", "semantic", f"Memory files updated: {', '.join(mine) or 'memory/README.md'}",
+                     "Memory changed this turn, so the readable copy under ~/.loopwright/memory/ was rewritten: one "
+                     "Markdown file per subject, with where each fact came from. The database stays the source of "
+                     "truth; the files are for reading, backing up and diffing.",
+                     src="semantic", data={"files": mine, "all": files, "folder": str(self.home / "memory")})
         # 15 ---- score, receipt, trace
         checks = self._online_checks(t)
         rec.emit("evals.online", "evals", f"Turn checks: {sum(c['pass'] for c in checks)}/{len(checks)} passed",
@@ -403,7 +505,11 @@ class Agent:
                  "They are how regressions are noticed in production before a user reports one.",
                  src="reply", status="ok" if all(c["pass"] for c in checks) else "warn", data={"checks": checks})
         duration = int((time.perf_counter() - t.started) * 1000)
-        rcpt = receipt.build(t.gateway.calls, t.state.log, memory_used=len(t.memories), memory_written=t.written,
+        used = {int(h.id.split(":")[1]) for h in t.memories if h.id.startswith("fact:")} | {f["id"] for f in t.profile + t.preferences} \
+            | {f["id"] for _, _, facts in t.opened for f in facts} | {f["id"] for _, f in t.cued} \
+            | {f["id"] for e in rec.find("memory.open") for f in e.data.get("facts", [])}
+        rcpt = receipt.build(t.gateway.calls, t.state.log, memory_used=len(used) + sum(1 for h in t.memories if not h.id.startswith("fact:")),
+                             memory_written=t.written,
                              duration_ms=duration, iterations=t.loop.iterations if t.loop else 0,
                              stop=t.loop.stop if t.loop else "failed")
         rec.emit("cost.receipt", "cost", rcpt["line"],

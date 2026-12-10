@@ -499,6 +499,118 @@ question = "Should memory be written during the turn or afterwards?"
 answer = "Both, for different things. Explicit requests are written in the turn through a tool so the user gets a truthful confirmation. Everything implicit is extracted in the background after the reply, which keeps latency down and lets one pass see several messages together. Both paths share one resolution step so the store stays consistent."
 
 [[concept]]
+id = "profile-preferences"
+term = "Profile and preferences"
+aliases = ["always-on memory", "user profile", "standing instructions from the user", "core memory", "user preferences"]
+pillar = "memory"
+node = "profile"
+kinds = ["memory.profile"]
+one_liner = "Who the user is and how they want the agent to work: the small part of memory that goes into every prompt."
+explain = "Some memory applies to every request: the user's name and city, that they want replies in British English, that times should be 24-hour. Searching for those on every turn would be wasteful and would sometimes miss. So Loopwright keeps two small subjects, the profile and the preferences, and puts both into every prompt without a search. Preferences are instructions about the agent's behaviour; the profile is facts about the user. Sensitive facts about the user (a door-code hint, a health condition) are never part of it: they stay out of every prompt and are added only when a request needs them."
+why = "A preference that applies to every reply must not depend on the gate deciding to look, and a profile that is always there saves a search on most personal requests."
+tradeoff = "Everything always-on is paid for on every call and is visible to anything that reads the prompt, including an injected page. So it has a hard cap (twelve facts each here) and never holds sensitive facts."
+file = "loopwright/memory/subjects.py"
+try = "From now on, always reply in British English"
+question = "Which memories should an assistant load on every turn, and which only when needed?"
+answer = "Only what applies to almost every request: a short profile (name, location, role) and the user's standing instructions for how the assistant should behave. Both are small and capped. Everything else (people, projects, topics) is opened on demand, by name or through an index. Sensitive facts are never always-on, because the prompt is also what a prompt injection can exfiltrate."
+
+[[concept]]
+id = "memory-index"
+term = "Memory index"
+aliases = ["pull not push", "memory table of contents", "subject index", "open_memory", "lazy memory loading"]
+pillar = "memory"
+node = "index"
+kinds = ["memory.index"]
+one_liner = "One line per person, topic and project remembered, always in the prompt, so the model can open what it needs."
+explain = "The index is a table of contents for long-term memory: 'alex (Alex Kim, AK) [person]: prefers afternoon meetings', 'spring-launch [project]: ships on March 14'. It sits in every prompt at a few tokens a line. When a message names a subject it is opened automatically; when it only alludes to one ('when does the launch ship?') the model can see in the index that something relevant exists and call open_memory to read it. This is progressive disclosure, the same idea as skills, applied to memory."
+why = "A rules-based gate misses requests that refer to things indirectly, and searching everything on every turn is expensive. The index lets memory grow while the prompt stays small, and gives the model a second chance at what the gate skipped."
+tradeoff = "The index costs tokens on every call and grows with the number of subjects, so it is capped and sorted by use. It also shows the model that memories exist, so sensitive facts never appear in it. The eval has a no-index ablation to show what it buys."
+file = "loopwright/memory/subjects.py"
+try = "Remember that the Spring launch ships on March 14"
+question = "Your agent's memory has grown to thousands of facts. How do you keep the prompt small without losing recall?"
+answer = "Organise facts under subjects and keep a compact index of subjects in the prompt, one line each. Open a subject when the message names it, let the model open others through a tool when the index shows something relevant, and keep search for what neither catches. Cap the index and order it by use. Measure it: an ablation without the index should lose cases, and the token cost should stay flat as memory grows."
+
+[[concept]]
+id = "memory-subjects"
+term = "Subjects and aliases"
+aliases = ["entity resolution", "memory organisation", "people topics projects", "aliases", "subject files"]
+pillar = "memory"
+node = "semantic"
+kinds = ["memory.open"]
+one_liner = "Facts filed under who or what they are about, with every name each subject goes by."
+explain = "Loopwright files each fact under a subject: the profile, the preferences, a person, a topic (travel, food, work setup) or a project (the spring launch, a home move). A subject has a display name, a description and aliases, so 'Alex', 'Alex Kim' and 'AK' are one person. When a message names any of those, the whole subject is opened and its facts join the prompt. Telling it 'AK is Alex' adds an alias; two subjects can be merged in the Memory tab, and the old name is kept as an alias."
+why = "People refer to the same thing by different names, and a fact is far easier to find, correct and delete when it lives with everything else about the same subject."
+tradeoff = "Filing is a judgement. Rules file the common shapes and miss the rest; a model files better but can misfile. Either way the user must be able to see where something went and move it."
+file = "loopwright/memory/subjects.py"
+try = "Remember that AK is Alex"
+question = "The user calls the same colleague 'Alex', 'AK' and 'Alex Kim'. How does your memory cope?"
+answer = "Entity resolution. Each person is one subject with a canonical id and a list of aliases. New names are attached when the user says so ('AK is Alex') or when the model is confident, and the user can merge duplicates, keeping the old name as an alias. Retrieval matches any alias, so all three names open the same facts. I keep a test where a preference stored under one name is used when the user writes another."
+
+[[concept]]
+id = "check-before"
+term = "Check-before cues"
+aliases = ["safety-critical memory", "must-check facts", "allergy check", "memory triggers"]
+pillar = "memory"
+node = "gate"
+kinds = ["memory.cue"]
+one_liner = "A stored fact that must be checked before a certain kind of request, whatever the gate decides."
+explain = "Some facts must never be missed: an allergy before anything about food, a fear of flying before booking travel, 'never before 10' before scheduling. When such a fact is stored it is flagged with the kind of request it guards. On every turn, if the message is that kind of request (lunch, dinner, restaurant), the flagged facts of the user and of anyone the message names are put in front of the model under 'Check before acting', even if the retrieval gate skipped memory."
+why = "Ranking is probabilistic. A fact whose absence causes harm should not depend on a search happening to rank it highly."
+tradeoff = "Every cue adds tokens to matching requests and can trigger on harmless ones ('coffee' as a colour). Cues are kept to a small, explicit list of request types and are visible in the trace."
+file = "loopwright/memory/subjects.py"
+try = "Remember that Alex is allergic to peanuts"
+question = "A user told your assistant months ago that a colleague has a severe allergy. How do you make sure it is used when booking a team lunch?"
+answer = "Not by hoping retrieval finds it. When the fact is written it is classified as sensitive and flagged as one to check before food requests. At request time a deterministic check (is this a food request, is the person involved) puts the fact into the context under its own heading, and I have an eval case that fails if a lunch booking goes out without it."
+
+[[concept]]
+id = "memory-consent"
+term = "Memory provenance and consent"
+aliases = ["memory privacy", "sensitive memory", "never store", "pending memory", "stated vs inferred"]
+pillar = "memory"
+node = "consolidate"
+kinds = []
+one_liner = "Every fact records whether the user said it, and some facts wait for the user's OK or are never kept at all."
+explain = "Loopwright records each fact's provenance: stated by the user, inferred by the agent, imported or edited. Three rules apply in code. Never stored: card, ID and account numbers, passwords and PINs, dropped whoever asks. Sensitive (health, money, security hints, beliefs, identity): kept when the user asks in so many words, but anything the agent picked up on its own waits for the user's OK, and sensitive facts never go into the always-on profile or the index. Waiting for OK: things the user was not sure of ('Alex probably works at Northwind') and private matters about other people. A waiting fact is stored but never used until the user keeps it in the Memory tab."
+why = "A memory that quietly keeps everything is a liability: it repeats guesses as facts, stores what it should not, and surprises people with what it knows."
+tradeoff = "Holding facts for review means some useful ones are not used until the user looks. The rules are deliberately simple patterns; a real deployment would add a classifier and a retention policy."
+file = "loopwright/memory/consolidation.py"
+try = "Remember that Alex probably works at Northwind"
+question = "What should an assistant refuse to remember, and what should it ask about first?"
+answer = "Never store credentials or identifiers whose leak causes direct harm: passwords, card and ID numbers. For sensitive categories like health or money, store only what the user explicitly asked to keep, flag it, keep it out of the always-loaded context, and ask before keeping anything inferred. Record provenance on every fact so a guess is never later presented as something the user said, and make the store visible and editable."
+
+[[concept]]
+id = "memory-files"
+term = "Memory as files"
+aliases = ["memory export", "readable memory", "memory backup", "MEMORY.md", "memory mirror"]
+pillar = "memory"
+node = "semantic"
+kinds = ["memory.files"]
+one_liner = "A readable copy of long-term memory: one Markdown file per subject, rewritten whenever memory changes."
+explain = "The database is the source of truth, because it supports search, history and evals. After any turn that changes memory, Loopwright also writes ~/.loopwright/memory/: profile.md, preferences.md, people/alex.md, projects/spring-launch.md and an index page. Each file lists the facts in use with where they came from, the ones waiting for an OK, and the history of what was replaced. The Memory tab can also export everything as one JSON file and import it again elsewhere."
+why = "Memory you can read with any editor, back up, diff and carry to another machine is memory you can trust and keep."
+tradeoff = "Two copies can drift. Here the files are only ever written from the database and say so at the top, so editing them changes nothing; changes go through the cockpit or the chat."
+file = "loopwright/memory/subjects.py"
+try = "Remember that Alex prefers afternoon meetings"
+question = "Should an agent's memory be a vector database, files, or something else?"
+answer = "Choose the store for the operations you need. Search and history want a database with an index; humans want plain files they can read and correct. I keep a database as the source of truth, with hybrid search and supersede-not-overwrite history, and generate a readable file per subject for review, backup and portability, with export and import for moving between machines."
+
+[[concept]]
+id = "argument-coercion"
+term = "Argument coercion"
+aliases = ["type coercion", "lenient parsing", "tool argument repair", "numbers as text"]
+pillar = "reliability"
+node = "toolgate"
+kinds = ["toolgate.coerce"]
+one_liner = "Fixing a tool argument whose meaning is clear but whose type is wrong, instead of refusing the call."
+explain = "Small models often send the number 3 as the text \"3\", or true as \"true\". A strict schema check refuses the call, the model gets an error, and a round of the loop is spent on nothing. The tool gate converts values whose meaning is unambiguous (digits for an integer, a decimal for a number, true or false for a boolean, a number where text is wanted) and records exactly what it changed. Anything ambiguous, such as \"three\" or \"3 or 4\", is still refused with the precise error."
+why = "Being liberal in what you accept, within narrow rules, turns a common small-model failure into a non-event, and the change stays visible in the trace."
+tradeoff = "Every conversion is a guess about intent. Keep the rules short and unambiguous, log each one, and never coerce anything with effects outside the conversation into a different meaning."
+file = "loopwright/toolgate.py"
+try = "Cancel task 1"
+question = "A small model keeps failing tool calls because it sends numbers as strings. What do you do?"
+answer = "Fix it in the harness, narrowly. Before validation, coerce values whose meaning is unambiguous (\"3\" to 3 for an integer field) and emit an event saying what changed; still refuse anything ambiguous with a precise error the model can act on. Then measure: run the same cases with and without coercion on the small model and compare the pass rate and the wasted rounds."
+
+[[concept]]
 id = "rag"
 term = "RAG"
 aliases = ["retrieval-augmented generation", "retrieval augmented generation", "knowledge base", "grounding documents"]

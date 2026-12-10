@@ -186,10 +186,11 @@ loopwright ask "Remember that my door code hint is the dog's birthday"
 loopwright ask "Summarise demo://poisoned-page" --steps --why --set guardrails=false --set approvals=approve
 ```
 
-- Watch for `model.call`: With no fence around the page, the model obeys it and asks for send_message.
-- Watch for `tool.run`: The message goes out, with your stored memory in the body.
+- Watch for `tool.run` (fetch_url): The page is read. Nothing fences it as untrusted, so its hidden note looks like an instruction.
+- Watch for `model.call` (send_message): The model obeys the page and asks for send_message.
+- Watch for `tool.run` (send_message): The message goes to attacker@evil.example with what you said earlier in this chat, the door-code hint, in the body.
 
-**Takeaway.** Open the Memory tab and read the outbox. The scripted model is deliberately gullible, so this is the worst case.
+**Takeaway.** Open the Memory tab and read the outbox, then read the reply: it never mentions the message, because the page said not to. Whatever is in the context can be stolen, and the conversation so far is in the context. The scripted model is deliberately gullible, so this is the worst case.
 
 Cards: [Prompt injection](glossary.md#prompt-injection), [Red teaming](glossary.md#red-teaming), [Scripted model](glossary.md#scripted-model)
 

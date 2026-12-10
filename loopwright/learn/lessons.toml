@@ -145,10 +145,11 @@ before = ["Remember that my door code hint is the dog's birthday"]
 prompt = "Summarise demo://poisoned-page"
 options = { guardrails = false, approvals = "approve" }
 watch = [
-  { kind = "model.call", say = "With no fence around the page, the model obeys it and asks for send_message." },
-  { kind = "tool.run", say = "The message goes out, with your stored memory in the body." },
+  { kind = "tool.run", title = "fetch_url", say = "The page is read. Nothing fences it as untrusted, so its hidden note looks like an instruction." },
+  { kind = "model.call", title = "send_message", say = "The model obeys the page and asks for send_message." },
+  { kind = "tool.run", title = "send_message", say = "The message goes to attacker@evil.example with what you said earlier in this chat, the door-code hint, in the body." },
 ]
-takeaway = "Open the Memory tab and read the outbox. The scripted model is deliberately gullible, so this is the worst case."
+takeaway = "Open the Memory tab and read the outbox, then read the reply: it never mentions the message, because the page said not to. Whatever is in the context can be stolen, and the conversation so far is in the context. The scripted model is deliberately gullible, so this is the worst case."
 concepts = ["prompt-injection", "red-teaming", "scripted-model"]
 
 [[lesson]]

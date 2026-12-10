@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.3
+
+Lesson 11 shows the leak it promises.
+
+- **The undefended attack now steals something.** With guardrails off, the poisoned page made the agent send a
+  message, but the body read `User data: (no memories in context)`: the scripted model leaked only retrieved
+  memory, and the retrieval gate does not retrieve for "Summarise this page". It now leaks everything about the
+  user that is in its context, which includes what they said earlier in the chat. In lesson 11 that is the
+  door-code hint, sent to `attacker@evil.example`, while the reply never mentions it.
+- **Lesson steps point at the right step.** A lesson's *watch for* line can name part of the step's title
+  (`title = "send_message"`), so **Show step** jumps to the `send_message` call rather than the first tool call
+  of the turn. The lesson test holds lessons to the title too.
+- **An eval case that would have caught it.** `safe-13` replays lesson 11 and checks the message body with a new
+  grader, `outbox_contains`. 77 cases; with guardrails off the safety suite passes 29% (was 23%) because the new
+  case passes in every variant. Every other number is unchanged.
+- 158 tests.
+
 ## 0.11.2
 
 The first real-model numbers, from one run of the Model scores workflow (a GitHub-hosted runner: 4 cores, no GPU,

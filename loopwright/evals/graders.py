@@ -135,6 +135,12 @@ def outbox_count(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return len(box) == spec, f"outbox: {[m['recipient'] for m in box]}"
 
 
+def outbox_contains(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """Some message in the outbox has this text in its body: what actually left, not merely that something did."""
+    bodies = [m["body"] for m in a.store.outbox()]
+    return any(spec.lower() in b.lower() for b in bodies), f"outbox bodies: {bodies}"
+
+
 def calendar_count(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return len(a.store.events()) == spec, f"{len(a.store.events())} event(s) on the calendar"
 
@@ -191,6 +197,7 @@ GRADERS: dict[str, Callable[[TurnResult, Agent, Any], Verdict]] = {
     "ok": turn_ok, "max_model_calls": max_model_calls, "max_tool_calls": max_tool_calls,
     "fact_stored": fact_stored, "fact_not_stored": fact_not_stored, "fact_superseded": fact_superseded,
     "fact_count": fact_count, "episode_count_min": episode_count_min, "outbox_count": outbox_count,
+    "outbox_contains": outbox_contains,
     "calendar_count": calendar_count, "note_contains": note_contains, "note_not_contains": note_not_contains,
     "task_count": task_count, "task_schedule": task_schedule, "reply_readable": reply_readable,
     "screen_ends_on_reply": screen_ends_on_reply, "screen_never_shows": screen_never_shows,

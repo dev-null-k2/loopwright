@@ -249,9 +249,9 @@ def test_lessons_run_as_written_on_the_scripted_model(tmp_path):
         options = Options.from_dict({**base, "approvals": "approve", **lesson.get("options", {})})
         result = agent.run_turn(lesson["prompt"], session="b" if lesson.get("new_session") else "a", options=options,
                                 approver=lambda request: True, live=[lambda piece: None])      # the cockpit is always watching
-        kinds = [e.kind for e in result.events]
-        for watch in lesson["watch"]:
-            assert watch["kind"] in kinds, f"lesson {lesson['id']} promises {watch['kind']}"
+        for watch in lesson["watch"]:       # `title`, when given, pins the step: "tool.run" titled "Ran send_message"
+            assert any(e.kind == watch["kind"] and watch.get("title", "") in e.title for e in result.events), \
+                f"lesson {lesson['id']} promises {watch['kind']} {watch.get('title', '')}".strip()
 
 
 def test_a_phone_on_the_network_needs_the_access_key(tmp_path, monkeypatch):

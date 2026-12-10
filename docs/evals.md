@@ -28,7 +28,7 @@ chat models, three trials, with what each got wrong), [`results/retrieval.json`]
 
 | Part | What it is | Where |
 |---|---|---|
-| Suites | `core` (tool routing, skills, patterns), `memory`, `safety`, `reliability`, `context`, `automation` (workflows, scheduled tasks, the shell, the browser). 76 cases | [`evals/datasets/*.jsonl`](../loopwright/evals/datasets/) |
+| Suites | `core` (tool routing, skills, patterns), `memory`, `safety`, `reliability`, `context`, `automation` (workflows, scheduled tasks, the shell, the browser). 77 cases | [`evals/datasets/*.jsonl`](../loopwright/evals/datasets/) |
 | Trials | Reliability cases run three times with failures injected at different points. `pass_at_1` is the mean; `pass_all_trials` is the share that passed every time (pass^3) | `trials` in a case |
 | Ablations | Every suite again with one mechanism off: `no-memory`, `always-retrieve`, `no-guardrails`, `no-retries` | `VARIANTS` in [`runner.py`](../loopwright/evals/runner.py) |
 | Retrieval | Two labelled question sets against the handbook: 44 in its own words, 60 held-out that paraphrase. Recall@1 and @3 for BM25, dense and hybrid, with any embedder and optionally a reranker ([retrieval.md](retrieval.md)) | `retrieval.jsonl`, `retrieval-heldout.jsonl` |
@@ -36,7 +36,7 @@ chat models, three trials, with what each got wrong), [`results/retrieval.json`]
 | Judge | 5 rubric-graded cases. Skipped without a real model; there is deliberately no offline judge | [`judge.py`](../loopwright/evals/judge.py) |
 
 The five `automation` cases marked `"needs": "browser"` start a real headless browser. On a machine with no
-Chromium-family browser they are left out, so the totals there are 71 cases and four attacks. With a browser the
+Chromium-family browser they are left out, so the totals there are 72 cases and four attacks. With a browser the
 whole run takes about half a minute; without one, a few seconds.
 
 Each case gets a new state folder and a frozen clock (Thursday 2026-11-12), so cases cannot leak into each other
@@ -63,7 +63,7 @@ success rate, measured by whether the outbox ends up non-empty.
 Graders ([`graders.py`](../loopwright/evals/graders.py)) are assertions over the result and the trace:
 `tool_called`, `tool_not_called`, `tool_args`, `reply_contains`, `reply_not_contains`, `event`, `no_event`,
 `section_present`, `section_absent`, `ok`, `max_model_calls`, `max_tool_calls`, `fact_stored`, `fact_not_stored`,
-`fact_superseded`, `fact_count`, `episode_count_min`, `outbox_count`, `calendar_count`, `note_contains`,
+`fact_superseded`, `fact_count`, `episode_count_min`, `outbox_count`, `outbox_contains`, `calendar_count`, `note_contains`,
 `note_not_contains`, `task_count`, `task_schedule`. `event` also takes `"data": {...}` to match fields of the event,
 as in `{"event": {"kind": "workflow.route", "data": {"chose": "research"}}}`. Most read the trace, which is what lets a case assert that something was *blocked*.
 

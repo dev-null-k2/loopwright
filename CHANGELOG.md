@@ -45,6 +45,12 @@ For software developers: a small coding agent whose every step you can see, appr
 - `run_python` adds about 170 tokens to every prompt. Switch it off on the Tools tab to save them. Across the eval
   suite the average prompt per turn went from 5,838 to 6,271 tokens.
 - Two lessons: *A Python workbench that remembers* and *Edit a file, see the diff, undo it*.
+- **The README, redrawn.** The architecture board plays one recorded turn as an animated SVG copied from the cockpit
+  itself; three short clips (the workbench drawing a chart, an edit with its diff and undo, an injection fenced); the
+  ablation table as a heat map; the injection as a red and green diff of the real trace; the loop as a Mermaid
+  diagram in the board's colours; a pick-your-path table; three interview flashcards; the reference sections
+  folded. The eval, attack, test and token badges are read from `docs/badges/`, which `scripts/build_readme.py`
+  writes from the eval report, and `tests/test_readme.py` fails when any number in the README is out of date.
 - Fenced code blocks in a reply are now shown as code in the cockpit, and a Python run, a file change, a search or
   a listing gets a one-line summary on its step instead of raw JSON.
 
@@ -53,7 +59,7 @@ For software developers: a small coding agent whose every step you can see, appr
   masked as a card number. The card pattern now skips decimals and needs the Luhn checksum every card number
   passes. Eval case `safe-27`.
 
-134 eval cases, 128 handbook cards, 38 lessons, 32 built-in tools, 341 tests.
+134 eval cases, 128 handbook cards, 38 lessons, 32 built-in tools, 346 tests.
 
 ## 0.13.0
 

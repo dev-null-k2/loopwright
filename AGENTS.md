@@ -27,7 +27,9 @@ Loopwright is an agent built to be watched and read. Every change has to keep bo
 11. **Generated files are generated.** `docs/glossary.md`, `lessons.md`, `interview-prep.md`, `events.md` come from
    `python scripts/build_docs.py`; `docs/index.html`, `docs/js`, `docs/demo`, `docs/share.html`, the in-browser
    package (`docs/py/loopwright.zip`) and the tour's recordings (`loopwright/web/tour.json`) from
-   `python scripts/build_demo.py`. Edit the sources.
+   `python scripts/build_demo.py`. The README's heat map and badges (`docs/media/ablations-*.svg`, `docs/badges/`)
+   come from `python scripts/build_readme.py --tests`, and its animated board and clips (`docs/media/board-*.svg`,
+   `clip-*.gif`) from `python scripts/record_media.py`. Edit the sources.
 
 ## Commands
 

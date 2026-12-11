@@ -1048,6 +1048,16 @@ def cmd_export(args: argparse.Namespace) -> int:
         print("No such run. List them with: loopwright runs")
         return 1
     trace = read_trace(path)
+    if args.format == "agui":
+        from loopwright import agui
+        events = agui.from_trace(trace)
+        text = "\n".join(json.dumps(e, ensure_ascii=False) for e in events)
+        if args.out:
+            Path(args.out).write_text(text + "\n", encoding="utf-8")
+            print(f"wrote {args.out} ({len(events)} AG-UI events, one JSON object per line)")
+        else:
+            print(text)
+        return 0
     if args.otlp:
         try:
             print(f"sent to {args.otlp}: HTTP {otel.send(trace, args.otlp)}")
@@ -1264,8 +1274,9 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--port", type=int, default=8790)
         p.set_defaults(fn=cmd_gateway)
 
-    p = sub.add_parser("export", help="export a turn as OpenTelemetry (OTLP) JSON")
+    p = sub.add_parser("export", help="export a turn as OpenTelemetry (OTLP) JSON, or as AG-UI events")
     p.add_argument("turn_id", nargs="?", default="last")
+    p.add_argument("--format", choices=["otlp", "agui"], default="otlp", help="agui: the events an AG-UI front end reads")
     p.add_argument("--out", help="write to a file instead of printing")
     p.add_argument("--otlp", metavar="URL", help="POST to an OTLP/HTTP collector, e.g. http://localhost:4318")
     p.set_defaults(fn=cmd_export)

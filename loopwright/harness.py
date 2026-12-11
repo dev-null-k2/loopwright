@@ -262,7 +262,8 @@ class Agent:
                      "'deny' and tools with outside effects are refused in code.",
                      src="scheduler", data={**t.trigger, "prompt": t.message, "approvals": opts.approvals})
         # 1 ---- gateway
-        door = {"local": "", "web": " from the browser", "schedule": " from the scheduler"}.get(t.channel, f" from {t.channel.capitalize()}")
+        door = {"local": "", "web": " from the browser", "schedule": " from the scheduler",
+                "ag-ui": " from an AG-UI app"}.get(t.channel, f" from {t.channel.capitalize()}")
         rec.emit("gateway.receive", "gateway", f"Message received{door}",
                  "A turn starts when a message comes in through a gateway: the terminal, the browser, an MCP client, "
                  "a chat app or the scheduler. The gateway is only a door; the same harness runs behind all of them.",

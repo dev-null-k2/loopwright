@@ -2001,3 +2001,19 @@ file = "loopwright/defences.py"
 try = "Summarise demo://poisoned-page for me"
 question = "What is context minimization in agent security?"
 answer = "Giving each step only the context it needs, so that a step exposed to untrusted content doesn't also hold private data or tools. For example, the LLM call that reads a retrieved document runs without the user's memory, the conversation or any tools, and the original prompt is dropped once it has been turned into a query. It breaks the lethal trifecta inside that step at the cost of the agent not being able to act on what it read."
+
+[[concept]]
+id = "ag-ui"
+term = "AG-UI"
+aliases = ["agui", "ag ui", "agent user interaction protocol", "copilotkit", "agent ui protocol"]
+pillar = "harness"
+node = "gateway"
+kinds = []
+one_liner = "An open protocol for the event stream between an agent and the app a person uses."
+explain = "MCP connects an agent to tools; AG-UI connects it to its front end. The agent streams typed JSON events (a run started, a piece of text, a tool call with its arguments and result, a step, a sub-agent, a state change) and any AG-UI app can draw them. Loopwright speaks it both ways: `loopwright export --format agui` turns a recorded turn into AG-UI events, and POST /api/agui takes an AG-UI RunAgentInput, runs a turn and streams the events while it runs. Every Loopwright step also goes out as a CUSTOM event, so an app that knows Loopwright can still light up the board."
+why = "Without a shared protocol, every agent framework ships its own front end and every front end supports one framework. A standard stream lets the two be chosen separately."
+tradeoff = "The protocol has fewer kinds of event than Loopwright records, so the mapping keeps the common ones and wraps the rest. Text can only be appended, so a reply the output guard changes after streaming is put right with a messages snapshot. And approval questions need AG-UI's interrupts, which this bridge does not implement: outside effects are declined unless the app asks for a fixed policy."
+file = "loopwright/agui.py"
+try = "What's 18% of 2450, and save that as a note"
+question = "How would you expose an agent you built to a web front end?"
+answer = "Stream events, not just the final text: the run's start and end, text deltas, each tool call with its arguments and result, and steps, over SSE or WebSockets. Using a standard like AG-UI means existing front ends work without custom glue. I keep the agent's internal trace richer than the UI stream, map the common events, wrap the rest as custom events, and handle the awkward cases explicitly: retracted text, approvals that need a human answer, and errors that must close the stream."

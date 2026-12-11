@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from loopwright import __version__, otel, qr, runs_import, scheduler, share, tunnel, workflows, workshop
+from loopwright import __version__, agui, otel, qr, runs_import, scheduler, share, tunnel, workflows, workshop
 from loopwright.config import PACKAGE_DIR, Options, home_dir
 from loopwright.context import IDENTITY, load_identity
 from loopwright.evals import compare as eval_compare
@@ -642,6 +642,10 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
                 return self._json(otel.to_otlp(read_trace(file))) if file.is_file() else self._json({"error": "no such run"}, 404)
+            if path.startswith("/api/agui/"):              # a recorded turn as AG-UI events
+                name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
+                file = trace_dir(app.home) / f"{name}.jsonl"
+                return self._json({"events": agui.from_trace(read_trace(file))}) if file.is_file() else self._json({"error": "no such run"}, 404)
             if path.startswith("/api/share/"):
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
@@ -762,6 +766,8 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 return self._chat(app, body)
             if path == "/api/fork":
                 return self._fork(app, body)
+            if path == "/api/agui":                       # an AG-UI RunAgentInput in, AG-UI events out, as they happen
+                return self._agui(app, body)
             if path == "/api/classroom/reset":
                 root_app.reset_classroom()
                 return self._json({"ok": True})
@@ -1083,6 +1089,27 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 except Exception as exc:
                     send({"type": "done", "turn_id": "", "ok": False, "receipt": {}, "checks": [],
                           "reply": f"The fork could not run: {type(exc).__name__}: {exc}"})
+
+            self._stream(body, work)
+
+        def _agui(self, app: App, body: dict[str, Any]) -> None:
+            try:
+                message, thread, run, options = agui.parse_input(body)
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
+
+            def work(send: Any) -> None:
+                stream = agui.Stream(thread, run, message)
+                for event in stream.start():
+                    send(event)
+                try:
+                    result = app.agent.run_turn(message, session=thread, options=options, channel="ag-ui", origin=f"ag-ui:{thread}",
+                                                sinks=[lambda e: [send(x) for x in stream.event(e)]],
+                                                live=[lambda m: [send(x) for x in stream.delta(m)]])
+                    for event in stream.finish(result.reply, result.ok, result.receipt, result.turn_id):
+                        send(event)
+                except Exception as exc:          # the stream must end in RUN_ERROR, never hang open
+                    send({"type": "RUN_ERROR", "timestamp": int(time.time() * 1000), "message": f"{type(exc).__name__}: {exc}"})
 
             self._stream(body, work)
 

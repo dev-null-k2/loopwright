@@ -92,8 +92,8 @@ def lessons() -> str:
             out.append(f"```bash\nloopwright ask \"{lesson['prompt']}\" --steps --why {flags}".rstrip() + "\n```\n\n")
         else:
             out.append("```bash\nloopwright eval\n```\n\n")
-        out += [f"- Watch for `{w['kind']}`" + (f" ({w['title']})" if w.get("title") else "") + f": {w['say']}\n"
-                for w in lesson["watch"]]
+        out += [f"- Watch for `{w['kind']}`" + (f" ({w['title']})" if w.get("title") else " (the last one)" if w.get("last") else "")
+                + f": {w['say']}\n" for w in lesson["watch"]]
         out.append(f"\n**Takeaway.** {lesson['takeaway']}\n\nCards: " + ", ".join(f"[{names[c]}](glossary.md#{c})" for c in lesson["concepts"]) + "\n")
     return "".join(out)
 

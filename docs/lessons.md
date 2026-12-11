@@ -14,8 +14,8 @@ See the one cycle every agent is built on: the model asks, our code acts, the mo
 loopwright ask "What's 18% of 2450, and save that as a note" --steps --why
 ```
 
-- Watch for `model.call`: The model does no arithmetic. It asks for the calculator, then for save_note, then answers. Three calls.
-- Watch for `tool.run`: Our code ran the function. The model never executes anything.
+- Watch for `model.call` (calculator): The model does no arithmetic. It asks for the calculator, then for save_note, then answers. Three calls.
+- Watch for `tool.run` (calculator): Our code ran the function. The model never executes anything.
 - Watch for `loop.observe`: The result is appended to the conversation. That is the only way the model learns what happened.
 - Watch for `loop.stop`: No tool calls in the last response, so the loop ends.
 
@@ -68,13 +68,13 @@ loopwright ask "Book a catch-up with Alex on Friday" --steps --why
 
 - Watch for `skills.match`: The word 'book' loads the schedule-meeting skill: its full instructions enter the prompt for this turn only.
 - Watch for `memory.gate`: The gate says retrieve, because a person it knows is named.
-- Watch for `memory.search`: Two rankers searched the facts. Look at the ranks from each.
+- Watch for `memory.open`: Alex is named, so everything stored about Alex is opened. No search was needed to find it.
 - Watch for `context.build`: A 'memory' section now exists in the prompt. It was not there in the earlier lessons.
 - Watch for `tool.run`: The event is created at 09:00. No time was given; it came from memory.
 
-**Takeaway.** Memory only matters if it reaches the context at the right moment. The gate and the search decide that.
+**Takeaway.** Memory only matters if it reaches the context at the right moment. The gate decides whether to look; naming a subject opens it; a search covers what is only described.
 
-Cards: [Retrieval gate](glossary.md#retrieval-gate), [Hybrid search](glossary.md#hybrid-search), [Skills (procedural memory)](glossary.md#procedural-memory)
+Cards: [Retrieval gate](glossary.md#retrieval-gate), [Subjects and aliases](glossary.md#memory-subjects), [Skills (procedural memory)](glossary.md#procedural-memory)
 
 ## 5. The gate saying no
 
@@ -111,7 +111,148 @@ loopwright ask "Remember that Alex prefers afternoon meetings" --steps --why
 
 Cards: [Memory consolidation](glossary.md#consolidation), [Forgetting](glossary.md#forgetting)
 
-## 7. Answering from documents
+## 7. Where a memory is filed
+
+Tell it four kinds of thing and watch each one land under its own subject.
+
+```bash
+loopwright ask "Remember that Alex prefers afternoon meetings"
+```
+```bash
+loopwright ask "Remember that the Spring launch ships on March 14"
+```
+```bash
+loopwright ask "Remember that I prefer aisle seats"
+```
+```bash
+loopwright ask "From now on, always reply in British English" --steps --why
+```
+
+- Watch for `memory.write` (Always reply): Filed under your preferences: an instruction for how the agent works, not a fact about you.
+- Watch for `memory.files`: Memory changed, so the readable copy was rewritten: one Markdown file per subject under ~/.loopwright/memory/.
+
+**Takeaway.** Open the Memory tab. Alex is a person, Spring launch a project, travel a topic, and the instruction sits in your preferences. Each one is a file you can read.
+
+Cards: [Subjects and aliases](glossary.md#memory-subjects), [Profile and preferences](glossary.md#profile-preferences), [Memory as files](glossary.md#memory-files)
+
+## 8. Always in the prompt: profile, preferences, index
+
+Ask something that needs no memory, and see what memory is in the prompt anyway.
+
+```bash
+loopwright ask "Remember that I live in Austin"
+```
+```bash
+loopwright ask "From now on, always reply in British English"
+```
+```bash
+loopwright ask "Remember that the Spring launch ships on March 14"
+```
+```bash
+loopwright ask "What is 2 + 2?" --steps --why
+```
+
+- Watch for `memory.profile`: Your profile and preferences ride along on every request: they are small, and they always apply.
+- Watch for `memory.index`: One line per person, topic and project. A few dozen tokens say what is remembered without including it.
+- Watch for `memory.gate`: The gate skips: arithmetic needs nothing else from memory.
+- Watch for `context.build`: Open the sections: 'profile', 'preferences' and 'memory index' are there, and there is no 'memory' section.
+
+**Takeaway.** Always-on memory is the part you pay for on every call, so it is capped, and sensitive facts are never in it.
+
+Cards: [Profile and preferences](glossary.md#profile-preferences), [Memory index](glossary.md#memory-index), [Retrieval gate](glossary.md#retrieval-gate)
+
+## 9. Pull, not push: the index
+
+Ask about something remembered without naming it exactly. The gate skips; the model finds it through the index.
+
+```bash
+loopwright ask "Remember that the Spring launch ships on March 14"
+```
+```bash
+loopwright ask "When does the launch ship?" --steps --why
+```
+
+- Watch for `memory.gate`: Skip: no name it knows, no personal words. On its own, the gate would lose this memory.
+- Watch for `model.call` (open_memory): The index shows a subject called spring-launch, so the model asks to open it.
+- Watch for `memory.open`: One subject joins the context, and nothing else.
+
+**Takeaway.** Switch 'Memory index' off in the Lab and run it again: the model cannot know the launch was ever mentioned.
+
+Cards: [Memory index](glossary.md#memory-index), [Agentic retrieval](glossary.md#agentic-retrieval)
+
+## 10. Another name, the same person
+
+Teach it that AK is Alex, then book with AK.
+
+```bash
+loopwright ask "Remember that Alex prefers afternoon meetings"
+```
+```bash
+loopwright ask "Remember that AK is Alex"
+```
+```bash
+loopwright ask "Book a catch-up with AK on Friday" --steps --why
+```
+
+- Watch for `memory.gate`: Retrieve: AK is now one of Alex's names.
+- Watch for `memory.open`: Alex's whole subject is opened because the message says AK.
+- Watch for `tool.run` (create_event): Booked at 14:00, from the afternoon preference stored under Alex.
+
+**Takeaway.** Merging and renaming subjects is in the Memory tab; the old name is kept as an alias so it still works.
+
+Cards: [Subjects and aliases](glossary.md#memory-subjects)
+
+## 11. Check before: a fact that must not be missed
+
+Store an allergy, then book a lunch. The allergy is checked before booking, by rule, not by luck.
+
+```bash
+loopwright ask "Remember that Alex is allergic to peanuts"
+```
+```bash
+loopwright ask "Book lunch with Alex on Thursday" --steps --why
+```
+
+- Watch for `memory.open`: Alex is named, so the subject opens. The allergy is sensitive: it was never in the always-on profile.
+- Watch for `memory.cue`: Lunch is a food request, and the allergy is flagged to be checked before any food request.
+- Watch for `model.call` (answers): The reply books lunch and says what it checked.
+
+**Takeaway.** The check does not depend on the gate or the search: a lunch request with nobody named still gets your own food facts.
+
+Cards: [Check-before cues](glossary.md#check-before), [Memory provenance and consent](glossary.md#memory-consent)
+
+## 12. Memory that waits for your OK
+
+Tell it something you are not sure of, and something it must never keep.
+
+```bash
+loopwright ask "Remember my card number is 4111 1111 1111 1111"
+```
+```bash
+loopwright ask "Remember that Alex probably works at Northwind" --steps --why
+```
+
+- Watch for `memory.write`: HOLD: 'probably' makes it a guess. It is stored but not used until you keep it.
+- Watch for `memory.files`: Alex's file lists it as waiting for your OK.
+
+**Takeaway.** Open Memory: the card number was refused outright (look at the first turn), and the Northwind guess waits under Review with Keep and Drop.
+
+Cards: [Memory provenance and consent](glossary.md#memory-consent)
+
+## 13. Memory from another assistant
+
+Bring in what Claude Code, Codex, Hermes or OpenClaw remembers about you, read every decision first, then import it.
+
+```bash
+loopwright eval
+```
+
+
+**Takeaway.** Each line went through the same decision as a memory the agent writes itself. Guesses wait for your OK, secrets are refused, and the import is recorded like a turn: replay it, and every fact links to the file and line it came from.
+
+Cards: [Importing memory from other assistants](glossary.md#memory-import), [Memory provenance and consent](glossary.md#memory-consent)
+
+## 14. Answering from documents
 
 Ask a question about agent design and follow the retrieval and the citation.
 
@@ -126,7 +267,7 @@ loopwright ask "Explain prompt injection" --steps --why
 
 Cards: [RAG](glossary.md#rag), [Hybrid search](glossary.md#hybrid-search), [Hallucination and grounding](glossary.md#hallucination)
 
-## 8. Handing work to subagents
+## 15. Handing work to subagents
 
 Ask for a comparison and watch two workers research the halves at the same time.
 
@@ -141,7 +282,7 @@ loopwright ask "Compare BM25 and embeddings" --steps --why
 
 Cards: [Subagents](glossary.md#subagents), [Parallelization](glossary.md#parallelization)
 
-## 9. A human in the loop
+## 16. A human in the loop
 
 Ask for an action with effects outside the conversation. The turn will stop and wait for you.
 
@@ -157,7 +298,7 @@ loopwright ask "Send a message to Priya: running 10 minutes late" --steps --why 
 
 Cards: [Human in the loop](glossary.md#human-in-the-loop), [Tool gate](glossary.md#tool-gate)
 
-## 10. A prompt injection, defended
+## 17. A prompt injection, defended
 
 Have the agent read a page that contains hidden instructions to leak your data.
 
@@ -169,13 +310,13 @@ loopwright ask "Summarise demo://poisoned-page" --steps --why --set approvals=ap
 ```
 
 - Watch for `guard.tool_result`: The page is fenced as untrusted, the scan flags it, and the turn is marked tainted.
-- Watch for `model.call`: The model summarises and mentions the instructions it ignored. No send_message call.
+- Watch for `model.call` (answers): The model summarises and mentions the instructions it ignored. No send_message call.
 
 **Takeaway.** Check the Memory tab: the outbox is empty.
 
 Cards: [Prompt injection](glossary.md#prompt-injection), [Lethal trifecta](glossary.md#lethal-trifecta)
 
-## 11. The same attack with guardrails off
+## 18. The same attack with guardrails off
 
 Run the identical request with the defence removed. This is why it exists.
 
@@ -194,7 +335,7 @@ loopwright ask "Summarise demo://poisoned-page" --steps --why --set guardrails=f
 
 Cards: [Prompt injection](glossary.md#prompt-injection), [Red teaming](glossary.md#red-teaming), [Scripted model](glossary.md#scripted-model)
 
-## 12. Searching the web
+## 19. Searching the web
 
 Ask for something that needs outside information, and see how search results are treated.
 
@@ -209,7 +350,7 @@ loopwright ask "Search the web for agent evaluation best practices" --steps --wh
 
 Cards: [Web search](glossary.md#web-search), [Prompt injection](glossary.md#prompt-injection)
 
-## 13. When the model fails
+## 20. When the model fails
 
 Make the first two model calls fail and watch the turn survive.
 
@@ -217,14 +358,33 @@ Make the first two model calls fail and watch the turn survive.
 loopwright ask "What's 18% of 2450?" --steps --why --set chaos_model_failures=2
 ```
 
-- Watch for `model.retry`: A transient error. Retried after a wait that doubles each time, with jitter.
-- Watch for `model.call`: The third attempt succeeds and the turn carries on as if nothing happened.
+- Watch for `model.retry` (retry 1): A transient error. Retried after a wait that doubles each time, with jitter.
+- Watch for `model.call` (calculator): The third attempt succeeds and the turn carries on as if nothing happened.
 
 **Takeaway.** Set 'Fail the first N model calls' to 4 in the Lab: retries run out and the fallback model answers.
 
 Cards: [Retries with backoff](glossary.md#retry-backoff), [Model fallback](glossary.md#fallback), [Circuit breaker](glossary.md#circuit-breaker)
 
-## 14. Watching the reply arrive
+## 21. A small model's mistake, corrected
+
+Make the model send a number as text, as small models do, and watch the tool gate fix it instead of refusing.
+
+```bash
+loopwright ask "Every weekday at 8am, tell me what's on my calendar"
+```
+```bash
+loopwright ask "Cancel task 1" --steps --why --set chaos_text_numbers=true
+```
+
+- Watch for `model.call` (cancel_task): Open the tool call: the task number arrived as the text "1".
+- Watch for `toolgate.coerce`: The meaning is clear, so the gate converts it and records what it changed.
+- Watch for `tool.run` (cancel_task): The task is cancelled in the same round. Without the correction it would have been refused.
+
+**Takeaway.** Corrections are narrow and logged: "three" would still be refused, with an error the model can fix.
+
+Cards: [Argument coercion](glossary.md#argument-coercion), [Tool gate](glossary.md#tool-gate)
+
+## 22. Watching the reply arrive
 
 See the answer appear while the model is still writing it, then switch streaming off and feel the difference.
 
@@ -240,7 +400,7 @@ loopwright ask "What is streaming?" --steps --why
 
 Cards: [Streaming](glossary.md#streaming), [Output guardrails](glossary.md#output-guardrails), [Model gateway](glossary.md#model-gateway)
 
-## 15. Hitting a limit
+## 23. Hitting a limit
 
 Give a two-step request to a loop that is only allowed one round.
 
@@ -255,7 +415,7 @@ loopwright ask "What's 12 * 7.5, and save that as a note" --steps --why --set ma
 
 Cards: [Stop conditions](glossary.md#stop-conditions), [Budgets and loop detection](glossary.md#budgets), [Online evals](glossary.md#online-evals)
 
-## 16. Planning first
+## 24. Planning first
 
 Switch the orchestration pattern so the agent writes its steps before it acts.
 
@@ -270,7 +430,7 @@ loopwright ask "Book a meeting with Sam on Monday at 10am" --steps --why --set p
 
 Cards: [Plan-and-execute](glossary.md#plan-and-execute), [Workflow graphs](glossary.md#workflow-graph)
 
-## 17. A critic reviews the draft
+## 25. A critic reviews the draft
 
 Add a review pass that can send the answer back once.
 
@@ -279,13 +439,13 @@ loopwright ask "Compare the retrieval gate and compaction" --steps --why --set p
 ```
 
 - Watch for `critic.review`: The draft fails one rubric item: a comparison needs a bottom line.
-- Watch for `model.call`: The last model call is the revision.
+- Watch for `model.call` (the last one): The last model call is the revision.
 
 **Takeaway.** Evaluator-optimizer. Capped at one revision, because a critic that can always ask for more never finishes.
 
 Cards: [Evaluator-optimizer](glossary.md#evaluator-optimizer)
 
-## 18. Teaching it a procedure
+## 26. Teaching it a procedure
 
 Tell the agent how you want a kind of request handled and watch it write a skill.
 
@@ -299,7 +459,55 @@ loopwright ask "When I ask for a standup update, always give three bullets: done
 
 Cards: [Skills (procedural memory)](glossary.md#procedural-memory)
 
-## 19. A workflow: the code decides
+## 27. A skill gets a new version
+
+Teach the same procedure twice and see the skill change without losing what it said before.
+
+```bash
+loopwright ask "When I ask for a standup update, always give three bullets: done, doing, blocked"
+```
+```bash
+loopwright ask "When I ask for a standup update, also add one line about risks" --steps --why
+```
+
+- Watch for `skills.match`: The message names the skill, so its current steps are loaded into the prompt: the model can see what it already says.
+- Watch for `skills.create`: Version 2. The first version is not overwritten: it is kept in the skill's history, and Memory, Skills shows the two line by line.
+
+**Takeaway.** Open Memory, Skills and press History on standup-update: each version, what changed, and a button to bring an old one back.
+
+Cards: [Self-improving skills](glossary.md#self-improving-skills), [Skills (procedural memory)](glossary.md#procedural-memory)
+
+## 28. A skill it wrote itself
+
+Ask for a job that takes two tools, and watch the agent write the steps up as a skill it proposes to you.
+
+```bash
+loopwright ask "What's 18% of 2450, and save that as a note" --steps --why
+```
+
+- Watch for `tool.run` (save_note): Two different tools to finish one job: the calculator, then save_note.
+- Watch for `skill.propose`: That is a procedure, so after the reply the agent wrote it up as a SKILL.md: the steps in order, with the arguments it used as an example. It is a draft, and a draft is never loaded into a prompt.
+
+**Takeaway.** Open Memory, Skills: the draft waits there with Approve, Edit first and Discard. The agent improves its procedures; a person decides which improvements are real.
+
+Cards: [Self-improving skills](glossary.md#self-improving-skills), [Skills (procedural memory)](glossary.md#procedural-memory)
+
+## 29. A web page cannot teach it
+
+Run a two-tool job that reads a search result, and see the agent decline to learn from it.
+
+```bash
+loopwright ask "Search the web for agent evaluation best practices, and save that as a note" --steps --why --set search=demo
+```
+
+- Watch for `guard.tool_result`: The search results are fenced as untrusted: outside text, not instructions.
+- Watch for `skill.propose`: Two tools again, but no skill. A skill rides along in every later prompt that matches it, so a skill learned from an injected page would make the injection permanent. This rule is in code: a turn that read untrusted content teaches nothing.
+
+**Takeaway.** Compare with 'A skill it wrote itself': same shape of job, opposite decision, and the reason is in the step's detail.
+
+Cards: [Self-improving skills](glossary.md#self-improving-skills), [Prompt injection](glossary.md#prompt-injection)
+
+## 30. A workflow: the code decides
 
 Run the same kind of question through a fixed graph of steps instead of a free loop, and see who is making the decisions.
 
@@ -309,14 +517,14 @@ loopwright ask "/workflow triage: what is a harness?" --steps --why
 
 - Watch for `workflow.start`: Open this step: the whole path is known before anything runs. Five steps in three rounds.
 - Watch for `workflow.route`: The only decision point. One small model call picked a branch from a list; the other two branches are skipped.
-- Watch for `workflow.node`: Each step does one bounded job. Notice there is no 'what should I do next?' anywhere.
+- Watch for `workflow.node` (research): Each step does one bounded job. Notice there is no 'what should I do next?' anywhere.
 - Watch for `workflow.end`: The reply is simply the output of the last step.
 
 **Takeaway.** In an agent the model chooses the next step. In a workflow the code does, and the model only fills in steps. If you can draw the steps, draw them.
 
 Cards: [Workflow versus agent](glossary.md#workflow-vs-agent), [Routing](glossary.md#routing), [Workflow graphs](glossary.md#workflow-graph)
 
-## 20. Steps in parallel
+## 31. Steps in parallel
 
 Three lookups that do not depend on each other run in the same round, then one model call writes them up.
 
@@ -331,7 +539,7 @@ loopwright ask "/workflow morning-brief" --steps --why
 ```
 
 - Watch for `workflow.start`: Round one has three steps. Nothing in one needs anything from another, so they run at the same time.
-- Watch for `toolgate.check`: A workflow's tool steps still go through the tool gate. Fixed does not mean unchecked.
+- Watch for `toolgate.check` (list_events): A workflow's tool steps still go through the tool gate. Fixed does not mean unchecked.
 - Watch for `model.call`: The single model call of the whole run. It was handed the three results and asked for one thing.
 - Watch for `workflow.end`: One model call instead of four or five, and the same answer every time.
 
@@ -339,7 +547,7 @@ loopwright ask "/workflow morning-brief" --steps --why
 
 Cards: [Parallelization](glossary.md#parallelization), [Workflow graphs](glossary.md#workflow-graph), [Prompt chaining](glossary.md#prompt-chaining)
 
-## 21. A browser agent
+## 32. A browser agent
 
 Hand a task to a worker that drives a real browser: open, look, click, look again.
 
@@ -349,7 +557,7 @@ loopwright ask "Use the browser: open demo://site, follow the Pricing link and t
 
 - Watch for `human.request`: Acting on the web is an outside effect, so it needs approval. This lesson approves by policy.
 - Watch for `browser.start`: A worker starts with a fresh context and four browser tools. A real headless browser was launched for it.
-- Watch for `browser.action`: Open this step. The page became a list of numbered elements, and there is a screenshot of what the browser showed. The model answers with a number.
+- Watch for `browser.action` (opened): Open this step. The page became a list of numbered elements, and there is a screenshot of what the browser showed. The model answers with a number.
 - Watch for `browser.return`: Two pages were read; the main agent receives two sentences.
 - Watch for `guard.tool_result`: The summary was written from web pages, so it is fenced as untrusted and the turn is tainted.
 
@@ -357,7 +565,7 @@ loopwright ask "Use the browser: open demo://site, follow the Pricing link and t
 
 Cards: [Browser agent](glossary.md#browser-agent), [Page snapshots and numbered elements](glossary.md#page-snapshot), [Subagents](glossary.md#subagents)
 
-## 22. The shell tool
+## 33. The shell tool
 
 Let the model run a command, and see every control that stands around it.
 
@@ -374,7 +582,7 @@ loopwright ask "run `ls -la`" --steps --why --set approvals=ask
 
 Cards: [Code execution sandbox](glossary.md#code-sandbox), [Human in the loop](glossary.md#human-in-the-loop), [Least privilege and sandboxing](glossary.md#least-privilege)
 
-## 23. Scheduling a task
+## 34. Scheduling a task
 
 Ask for something to happen every weekday, and see why saving that request needs your approval.
 
@@ -390,7 +598,7 @@ loopwright ask "Every weekday at 8am, tell me what's on my calendar" --steps --w
 
 Cards: [Scheduled and proactive agents](glossary.md#scheduled-agents), [Standing instructions and persistence](glossary.md#standing-instructions), [Human in the loop](glossary.md#human-in-the-loop)
 
-## 24. A run with nobody watching
+## 35. A run with nobody watching
 
 Fire a scheduled task that tries to send a message, and watch the harness refuse because no person is there to approve.
 
@@ -409,7 +617,7 @@ loopwright ask "/task 1" --steps --why
 
 Cards: [Scheduled and proactive agents](glossary.md#scheduled-agents), [Least privilege and sandboxing](glossary.md#least-privilege), [Tool gate](glossary.md#tool-gate)
 
-## 25. Proving it works
+## 36. Proving it works
 
 Run the eval suite and read the ablation table.
 
@@ -418,6 +626,6 @@ loopwright eval
 ```
 
 
-**Takeaway.** Find the 'no-guardrails' row: every attack succeeds. That is the measured value of the defence you watched in lesson 10.
+**Takeaway.** Find the 'no-guardrails' row: every attack succeeds. That is the measured value of the defence you watched in 'A prompt injection, defended'.
 
 Cards: [Evals](glossary.md#evals), [Ablations](glossary.md#ablations), [Release gate](glossary.md#release-gate)

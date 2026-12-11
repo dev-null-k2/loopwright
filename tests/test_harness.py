@@ -22,13 +22,31 @@ def test_a_turn_emits_the_steps_in_order_and_writes_a_replayable_trace(agent, op
 
 
 def test_unknown_tool_and_bad_arguments_are_refused_with_a_message_the_model_can_use(fake_agent):
-    agent, model = fake_agent([("launch_rocket", {})], [("create_event", {"title": 5})], "ok")
+    agent, model = fake_agent([("launch_rocket", {})], [("create_event", {"title": ["not", "text"]})], "ok")
     result = agent.run_turn("go", options=Options(fast=True))
     refusals = [e for e in result.events if e.kind == "toolgate.refuse"]
     assert len(refusals) == 2
     fed_back = [m["content"] for m in model.seen[-1]["messages"] if m["role"] == "tool"]
     assert "no tool named 'launch_rocket'" in fed_back[0] and "calculator" in fed_back[0]
     assert "arguments.date is required" in fed_back[1] and "should be string" in fed_back[1]
+
+
+def test_an_unambiguous_wrong_type_is_corrected_and_an_ambiguous_one_refused(fake_agent):
+    """The gate converts "3" to 3 for an integer and says so; "three" is still refused with the exact error."""
+    from loopwright.toolgate import coerce
+    fixed, changes = coerce({"type": "object", "properties": {"k": {"type": "integer"}, "on": {"type": "boolean"},
+                                                              "name": {"type": "string"}, "ids": {"type": "array", "items": {"type": "integer"}}}},
+                            {"k": "3", "on": "true", "name": 7, "ids": ["1", "2"]})
+    assert fixed == {"k": 3, "on": True, "name": "7", "ids": [1, 2]} and len(changes) == 5
+    assert coerce({"type": "integer"}, "three") == ("three", [])
+    agent, model = fake_agent([("search_knowledge", {"query": "gate", "k": "2"})], [("search_knowledge", {"query": "gate", "k": "two"})], "ok")
+    result = agent.run_turn("go", options=Options(fast=True))
+    kinds = result.kinds()
+    assert kinds.count("toolgate.coerce") == 1 and kinds.count("tool.run") == 1 and kinds.count("toolgate.refuse") == 1
+    coerced = next(e for e in result.events if e.kind == "toolgate.coerce")
+    assert coerced.data["changes"] == [{"argument": "k", "from": "2", "to": 2}]
+    refused = next(e for e in result.events if e.kind == "toolgate.refuse")
+    assert "arguments.k should be integer" in refused.data["reason"]
 
 
 def test_the_same_call_a_third_time_is_refused_as_a_stuck_loop(fake_agent):

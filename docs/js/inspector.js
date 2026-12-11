@@ -6,6 +6,7 @@
 //   what exactly       the data: the prompt, the arguments, the scores
 
 import { api } from "./api.js";
+import { promptDiff, tokenGrowth } from "./runview.js";
 import { h, put, pretty, fmt, pillarVar } from "./util.js";
 
 const SECTION_COLOURS = ["var(--loop)", "var(--harness)", "var(--memory)", "var(--ops)", "var(--safety)", "var(--gateway)",
@@ -48,7 +49,7 @@ function budget(data) {
   ];
 }
 
-function modelCall(data) {
+function modelCall(data, event, events) {
   const out = [h("dl", { class: "kv" },
     h("dt", {}, "Model"), h("dd", {}, `${data.provider}: ${data.model}`),
     h("dt", {}, "Purpose"), h("dd", {}, data.purpose),
@@ -59,6 +60,10 @@ function modelCall(data) {
     out.push(h("h3", {}, "Tool calls it asked for"), h("pre", { class: "data" }, data.tool_calls.map((c) => `${c.name}(${JSON.stringify(c.arguments)})`).join("\n")));
   }
   if (data.text) out.push(h("h3", {}, "Text it returned"), h("pre", { class: "data" }, data.text));
+  const calls = events.filter((e) => e.kind === "model.call" && e.span === event.span);
+  if (calls.length > 1) out.push(h("h3", {}, "How the prompt grew"), tokenGrowth(calls, calls.indexOf(event)));
+  const diff = promptDiff(event, events);
+  if (diff) out.push(h("h3", {}, "What changed since the last call"), diff);
   if (data.prompt) {
     out.push(h("details", { class: "raw" }, h("summary", {}, `The exact prompt it was sent (${data.prompt.message_count} message(s), ${data.prompt.tools.length} tool(s))`),
       h("h3", {}, "System prompt"), h("pre", { class: "data" }, data.prompt.system),
@@ -80,10 +85,37 @@ export function workflowGraph(wf) {
 
 const raw = (event, d) => h("details", { class: "raw" }, h("summary", {}, "Raw event"), h("pre", { class: "data" }, pretty({ ...event, data: d })));
 
-function body(event) {
+// The memory steps: what the model was given about the user, and how each piece got there.
+function memoryBody(event, d) {
+  const list = (rows) => h("ul", { class: "factlist" }, rows.map((f) => (typeof f === "string" ? h("li", {}, f) : h("li", {}, f.text,
+    f.subject ? h("span", { class: "badge" }, f.subject) : null, f.cue ? h("span", { class: "badge cue" }, `check before: ${f.cue}`) : null,
+    f.sensitive ? h("span", { class: "badge warn" }, `sensitive: ${f.sensitive}`) : null))));
+  if (event.kind === "memory.index") {
+    if (d.off) return [h("p", { class: "hint" }, "Switched off in the Lab for this turn.")];
+    return [h("h3", {}, `The index, exactly as the model sees it (~${fmt(d.tokens)} tokens)`), h("pre", { class: "data" }, (d.lines || []).join("\n") || "(empty)"),
+      d.subjects ? h("p", { class: "hint" }, `${d.facts_behind} fact(s) stand behind these ${d.subjects} line(s). Putting them all in the prompt instead would cost about ${fmt(d.tokens_if_all)} tokens on every call.`) : null];
+  }
+  if (event.kind === "memory.profile") {
+    return [d.profile?.length ? [h("h3", {}, "Profile: who the user is"), list(d.profile)] : null,
+      d.preferences?.length ? [h("h3", {}, "Preferences: how they want you to work"), list(d.preferences)] : null,
+      d.sensitive_held_back ? h("p", { class: "hint" }, `${d.sensitive_held_back} sensitive fact(s) about the user stay out of this always-on part.`) : null].flat();
+  }
+  if (event.kind === "memory.open") {
+    const how = d.matched_by === "model" ? "the model asked for it with open_memory" : d.matched_by === "alias" ? `the message used another name for it: "${d.matched}"` : `the message names it: "${d.matched}"`;
+    return [h("dl", { class: "kv" }, h("dt", {}, "Subject"), h("dd", {}, `${d.name || d.subject}${d.aliases?.length ? ` (also ${d.aliases.join(", ")})` : ""}`),
+      h("dt", {}, "Opened because"), h("dd", {}, how), h("dt", {}, "Cost"), h("dd", {}, `~${fmt(d.tokens)} tokens`)),
+      h("h3", {}, "What joined the prompt"), list(d.facts || [])];
+  }
+  if (event.kind === "memory.cue") return [h("p", { class: "hint" }, `This request is about ${(d.cues || []).join(" and ")}, so facts flagged for it are put in front of the model as a check.`), list(d.facts || [])];
+  return null;
+}
+
+function body(event, events = []) {
   const d = event.data || {};
   if (event.kind === "context.build") return [h("h3", {}, `Where the ${fmt(d.total)} tokens went (budget ${fmt(d.budget)})`), ...budget(d)];
-  if (event.kind === "model.call") return modelCall(d);
+  if (event.kind === "model.call") return modelCall(d, event, events);
+  const memory = memoryBody(event, d);
+  if (memory) return [...memory.filter(Boolean), raw(event, d)];
   if (event.kind === "browser.action") {
     return [
       d.shot ? shot(d.shot, `Screenshot of ${d.title || d.url}`) : null,
@@ -183,6 +215,7 @@ export function renderInspector(container, state, book, actions) {
       h("span", { class: "chip" }, event.kind)),
     h("h2", {}, event.title),
     h("p", {}, event.detail),
+    codeLink(event, actions),
     concept ? h("div", { class: "concept", style: `--c:${colour}` },
       h("strong", {}, concept.term),
       h("p", {}, concept.one_liner),
@@ -190,6 +223,15 @@ export function renderInspector(container, state, book, actions) {
       h("div", { class: "links" },
         h("button", { class: "linkish", onclick: () => actions.openConcept(concept.id) }, "Read the full card"),
         h("button", { class: "linkish", onclick: () => actions.openSource(concept.file) }, concept.file))) : null,
-    ...body(event));
+    ...body(event, state.events));
   container.scrollTop = 0;
+}
+
+// "Made by loopwright/toolgate.py:125, in _execute()": the line of code that produced this step.
+function codeLink(event, actions) {
+  const m = /^(\S+\.py):(\d+) (\S+)$/.exec(event.code || "");
+  if (!m) return null;
+  return h("p", { class: "code-link" }, "Made by ",
+    h("button", { class: "linkish", title: "Open the source at this line", onclick: () => actions.openSource(m[1], Number(m[2])) }, `${m[1]}:${m[2]}`),
+    m[3] !== "<module>" ? [", in ", h("code", {}, `${m[3]}()`)] : null);
 }

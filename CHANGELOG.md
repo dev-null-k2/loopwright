@@ -1,5 +1,135 @@
 # Changelog
 
+## 0.12.0
+
+Memory filed the way a person keeps notes, skills the agent writes and improves with you in charge, memory you
+can bring from other assistants, a cockpit that fits every screen, three ways to read a run, and practice that
+remembers how you did.
+
+**Skills that get better**
+- **The agent writes skills from what it did.** After a turn that finished a job with two or more different tools,
+  it writes the procedure up as a skill (the steps in order, each tool with its parameters and last arguments, and
+  trigger words from the request), by one model call with a real model and by rules from the trace offline. New
+  event `skill.propose`.
+- **And improves the ones it used.** A step that failed before a different call fixed it becomes a "watch out"
+  line; the same steps without the skill loading propose new trigger words; a reply you mark Bad, with a note,
+  becomes a revision of the skill that turn used. New event `skill.refine`. Lessons before your answer collect in
+  one draft.
+- **Drafts, not changes.** Everything the agent writes waits in `skills/_drafts/`, is never loaded into a prompt,
+  and is approved, edited or discarded in Memory, Skills, with a revision shown line by line against the current
+  version. A turn that read untrusted content never proposes a skill, and says why. A person declining an action is
+  never a lesson. Lab switch *Learn skills from turns*.
+- **Versions.** A changed skill keeps the text it replaces as `history/v<N>.md`; teaching a skill again makes the
+  next version. History shows every version with the difference, and any one can be brought back.
+- **How each skill is doing.** Every use is logged with whether the turn's checks passed and your Good or Bad; a
+  skill where half the uses went badly is marked *needs a look*.
+- **Skill hubs.** A hub is an `index.json` beside one `SKILL.md` per skill. One ships with Loopwright (six skills);
+  add yours by https address or folder. Reading a hub skill installs nothing: it is shown and scanned first, an
+  index cannot point outside itself, and an installed skill remembers its hub and version so an update shows its
+  difference. Publishing writes one of your skills into a hub folder and its index; a skill with a credential in
+  it is refused.
+- `loopwright skills list | show | drafts | approve | discard | history | restore | rm | hub [add|remove|install] |
+  publish | export | install`. [docs/skills.md](docs/skills.md).
+
+**Memory from other assistants**
+- **Import from Claude Code, Codex, Hermes Agent and OpenClaw**, found in their usual places, from a folder of
+  Markdown notes (one file per subject, Loopwright's own readable copy included), or from ChatGPT's saved memories
+  pasted in. Lines written about you ("The user lives in Lisbon", "Timezone: Europe/Lisbon") are read as facts
+  about you, headings and file types say where they go, and OpenClaw's daily notes become dated episodes.
+- **The same checks as any memory.** Every line goes through the same decision as the background memory pass:
+  guesses and private family facts wait for your OK, card numbers are refused, other names are recognised, and
+  importing twice adds nothing.
+- **Preview first.** The real decisions run against a scratch copy of the database, so the table is exactly what
+  will happen. The import is then recorded like a turn (new event `memory.import`), replays on the board, and every
+  fact links back to its file and line.
+- Memory, Import in the cockpit; `loopwright memory import [path] --from <source> | --detect [--yes]`.
+- **Fixed on the way**: "I work as a nurse" was filed as "User work as a nurse", and "I have a dog named Max" under
+  a person called Max. A first-person sentence is now about the user, and its verb agrees.
+
+**Memory**
+- **Filed by subject.** A profile (who you are) and preferences (how you want it to work) go into every prompt.
+  Everything else is filed under a person, project or topic, with a one-line **index** of the subjects always in
+  the prompt. A subject's facts join the prompt when a message names it, when the model opens it with the new
+  `open_memory` tool, or when a **check-before** cue applies ("Book lunch with Maya" brings in "Maya is allergic
+  to peanuts", and the booking says it checked). New events `memory.profile`, `memory.index`, `memory.open`,
+  `memory.cue` and `memory.files`; new stages Profile and preferences, and Memory index.
+- **Other names for the same person.** "My colleague Alex (AK)", "Alex goes by AK" and "AK is Alex" add an alias;
+  a message with either name opens the same memory. Subjects can be renamed and merged.
+- **Consent.** A fact you hedged ("I think", "probably") and private facts (health, money, family) that were
+  overheard rather than asked for are held, never used until you press Keep. Card and account numbers, ID
+  numbers and passwords are never stored. Sensitive facts never ride along in the always-on part.
+- **Provenance and use.** Every fact records whether it was stated, inferred, imported or edited, the turn it
+  came from, and every turn that used it.
+- **One sentence, several facts.** "Remember that my sister AK is allergic to peanuts" files who AK is and the
+  allergy under AK, keeping the name as written. Two people in one sentence are two facts.
+- **Told, not asked.** A statement without "remember" is no longer answered from the handbook: the reply says it
+  was noted for the conversation and that the background pass files what lasts.
+- **A failed memory pass cannot break a turn.** The reply is already sent; the error is a `consolidate.error`
+  step and the exchanges stay for the next pass.
+- **Readable files, export and import.** `~/.loopwright/memory/` is rewritten as Markdown, one file per subject;
+  only files Loopwright wrote are ever removed. Memory exports to and imports from one JSON document.
+- The Memory tab is rebuilt around this: the review queue, subjects grouped as people, projects and topics, a page
+  per subject (facts with their flags and history, the turns that used them, names, merge, correct, forget, the
+  file), the index exactly as the model sees it, and a box that sends a change as an ordinary chat turn.
+- `loopwright memory subjects | subject | index | review | keep | reject | forget | export | import | files`.
+- [docs/memory.md](docs/memory.md) follows one fact from the sentence to every prompt it reaches.
+
+**The cockpit**
+- **Panes you can resize.** Drag the strip between the chat and the architecture, the step details, or the Learn
+  list; double-click to reset; the width is remembered. The chat can be hidden. Opening Steps no longer squeezes
+  the chat, and the Chat and Lessons switch is never cut off.
+- **The Lab slides over** from the right instead of pushing the page down.
+- **Phones get a tab bar at the bottom** and one compact bar at the top; the model picker and More open as sheets.
+  **A foldable opened flat** (700 to 1000 px) shows the chat and the architecture side by side.
+- The step tally sits on the box's border, so it can no longer cover the box's second line.
+- Loop rounds are called "Round N" everywhere.
+- **Sequence and timeline views** next to the map: who handed what to whom (copy it as Mermaid), and where the time
+  and tokens went, with the slowest step and the heaviest model call marked.
+- **The prompt between rounds:** on a model call, how the prompt grew call by call, and exactly what changed since
+  the previous call.
+- **Every step names its line of code.** `Event.code` records the file, line and function that emitted it; the
+  source opens at that line, marked.
+- **Lesson links appear as their steps play**, not only once the run has finished.
+- **The Data tab**: every table in the SQLite file, and a read-only SQL box (one SELECT, WITH or PRAGMA
+  table_info; the file is opened read-only and the connection is query-only).
+- **Voice**: speak a message (the browser's speech recognition) and have a reply read aloud.
+- **Skills to and from other agents**: export every skill as `<name>/SKILL.md` for Claude Code, or fetch one from a
+  link, see it with anything that reads like an instruction to the agent flagged, and only then install it.
+  `loopwright skills list | export | install <url>`.
+
+**Learning and interviews**
+- **Spaced-repetition flashcards** (boxes of 1, 3, 7 and 21 days), kept in `~/.loopwright/learning.json`.
+- **Explain it back** under every finished lesson: graded against the lesson's key points by a real model, or
+  offline by a word check that says it is one.
+- **Timed mock rounds** on any interview question, under the five headings, scored by a model or by you; every
+  round is kept as a scorecard.
+- **Judge this turn**: a model grades any reply against a fixed rubric, after showing the tokens and the cost.
+- Eleven new lessons (36 in all): where a memory is filed, the always-on part, the index, another name, a
+  check-before fact, memory that waits for consent, a small model's arguments repaired, memory from another
+  assistant, a skill's next version, a skill the agent wrote itself, and a web page that cannot teach it. Ten new
+  handbook cards (105). The memory interview answer covers the new design.
+- Text everywhere (README, docs, eval titles) names lessons by title, never by number, and a test now checks all
+  of it.
+
+**Harness**
+- **The tool gate repairs unambiguous arguments**: `"5"` where a number is expected becomes `5`, with a
+  `toolgate.coerce` step saying so; an ambiguous value is still refused. A Lab switch, *Sloppy tool arguments*,
+  makes the scripted model send numbers as text to show it.
+- **Fixed**: after "search the web for X, and save that as a note", the scripted model saved the words "save that
+  as a note" and said it found nothing, because it re-read a search result the harness had already trimmed. It now
+  saves the top result with its address.
+- **Fixed**: the endless-loop workshop test could race the CPU limit against the wall clock.
+- **Fixed**: some lesson links landed on an earlier step of the same kind (the critic's first review rather than
+  its last, the wrong workflow step). A watch line can now name part of the step's title, or ask for the first or
+  last such step, and a test checks that every link lands on the step its words describe.
+
+**Measured**
+- 91 eval cases (from 77), a fifth ablation (`no-index`), and a release-gate rule that fails if switching the index
+  off stops failing the cases that need it. Full suite 100%; with memory off the memory suite passes 9%, with the
+  index off 91%, with guardrails off the safety suite passes 33% and 5 of 5 attacks succeed.
+- Tests for every new endpoint, the data console's read-only guard, export and import, the readable files, the
+  coach, skills export and install, the code line on every step, and a broken memory pass, and a test that keeps lessons named by title in text. 179 tests.
+
 ## 0.11.3
 
 Lesson 11 shows the leak it promises.

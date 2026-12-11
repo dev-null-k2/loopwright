@@ -12,13 +12,20 @@ In chat: *"When I ask for a standup update, always give three bullets: done, doi
 name: standup-update
 description: How to handle: standup update
 triggers: standup update
+source: you
+version: 1
 ---
 Give three bullets: done, doing, blocked
 ```
 
 Or write the file yourself, or use Memory, Skills in the cockpit. A skill's one-line description is always in the
 prompt; its body is loaded only on a turn whose message contains a trigger. A skill with the same name as a
-bundled one replaces it.
+bundled one replaces it (as its version 2). Teach it again and the skill gets a new version, with the old one kept.
+
+The agent also writes skills itself: after a job that took several tools it drafts one, and after a skill
+stumbles, or you mark a reply Bad and say why, it drafts a better version. Drafts wait in Memory, Skills until you
+approve them. Skills can also be installed from a hub, or published to one. All of this is in
+[skills.md](skills.md).
 
 ## 2. Connect an MCP server
 

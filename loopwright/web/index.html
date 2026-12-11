@@ -15,29 +15,35 @@
       <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true"><path d="M14 4a10 10 0 1 0 9.4 6.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M19 3.4 24.2 5l-1.6 5.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="14" r="3.1" fill="currentColor"/></svg>
       <span>Loopwright</span>
     </a>
+    <!-- On a phone this row becomes the tab bar at the bottom of the screen: four sections and More. -->
     <nav class="tabs" aria-label="Sections">
-      <a href="#cockpit" data-tab="cockpit">Cockpit</a>
-      <a href="#learn" data-tab="learn">Learn</a>
-      <a href="#evals" data-tab="evals">Evals</a>
-      <a href="#memory" data-tab="memory">Memory</a>
-      <a href="#tools" data-tab="tools">Tools</a>
-      <a href="#automations" data-tab="automations">Automations</a>
-      <a href="#activity" data-tab="activity">Activity</a>
+      <a href="#cockpit" data-tab="cockpit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H4zM8 19h8M12 15v4"/></svg><span>Cockpit</span></a>
+      <a href="#learn" data-tab="learn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l9-3 9 3-9 3zM7 8v6c0 1.5 2.5 3 5 3s5-1.5 5-3V8"/></svg><span>Learn</span></a>
+      <a href="#memory" data-tab="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3 3 7 3s7-1.3 7-3v-6"/></svg><span>Memory</span></a>
+      <a href="#evals" data-tab="evals"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4 10-10M4 20h16"/></svg><span>Evals</span></a>
+      <a href="#tools" data-tab="tools" class="extra"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a4 4 0 0 0 5 5l-8 8-3-3 8-8a4 4 0 0 0-2-2z"/></svg><span>Tools</span></a>
+      <a href="#automations" data-tab="automations" class="extra"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg><span>Automations</span></a>
+      <a href="#activity" data-tab="activity" class="extra"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Activity</span></a>
+      <button type="button" id="more-tab" class="more-tab" aria-haspopup="dialog"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>More</span></button>
     </nav>
     <div class="bar-right">
       <button id="connection" class="pill" hidden></button>
-      <label class="field"><span>Model</span><select id="provider" aria-label="Model provider"></select></label>
+      <label class="field model-field"><span>Model</span><select id="provider" aria-label="Model provider"></select></label>
+      <button id="model-chip" class="pill model-chip" type="button" aria-haspopup="dialog" aria-label="Choose the model"></button>
       <button id="lab-toggle" class="ghost" aria-expanded="false" aria-controls="lab">Lab</button>
       <button id="theme-toggle" class="ghost" aria-label="Switch between light and dark">Dark</button>
     </div>
   </header>
 
-  <aside id="lab" class="lab" hidden>
+  <!-- The Lab slides over from the right, so opening it never moves the page under it. -->
+  <div id="scrim" class="scrim" hidden></div>
+  <aside id="lab" class="lab" hidden aria-label="Lab">
     <div class="lab-head">
       <h2>Lab</h2>
-      <p>Switch a mechanism off or inject a failure, then send a message and watch what changes.</p>
       <button id="lab-reset" class="ghost">Reset to defaults</button>
+      <button id="lab-close" class="ghost" aria-label="Close the Lab">Close</button>
     </div>
+    <p class="lab-lede">Switch a mechanism off or inject a failure, then send a message and watch what changes. Changed settings are marked, and apply to your next message.</p>
     <div class="lab-grid" id="lab-grid"></div>
   </aside>
 
@@ -49,14 +55,17 @@
         <button data-pane="board">Architecture</button>
         <button data-pane="steps">Steps</button>
       </div>
-      <div class="col chat">
+      <div class="col chat" id="chat-col">
         <div class="chat-head">
           <div class="seg" id="left-mode">
             <button data-mode="chat" class="on">Chat</button>
             <button data-mode="lessons">Lessons <span id="lesson-progress"></span></button>
           </div>
-          <button id="new-chat" class="ghost" title="Start a new conversation">New chat</button>
-          <select id="history" aria-label="Earlier conversations"><option value="">History</option></select>
+          <div class="chat-tools">
+            <button id="new-chat" class="ghost" title="Start a new conversation">New chat</button>
+            <select id="history" aria-label="Earlier conversations"><option value="">History</option></select>
+            <button id="collapse-left" class="ghost icon" title="Hide this panel (the architecture gets the room)" aria-label="Hide the chat panel">&#x2039;</button>
+          </div>
         </div>
         <div id="classroom-note" class="classroom" hidden>Classroom: a scratch copy of the agent, wiped before each lesson. Your own memory is untouched. <button class="linkish" id="leave-classroom">Back to my agent</button></div>
         <div id="lessons" class="lessons" hidden></div>
@@ -65,14 +74,24 @@
           <div id="suggest" class="suggest"></div>
           <form id="chat-form" class="composer">
             <textarea id="chat-input" rows="2" placeholder="Ask anything, then watch how it is answered" aria-label="Message"></textarea>
+            <button type="button" id="mic" class="ghost icon mic" hidden title="Speak your message" aria-label="Speak your message" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
             <button type="submit" id="send">Send</button>
           </form>
         </div>
       </div>
+      <div class="gutter" id="gutter-left" role="separator" aria-orientation="vertical" aria-label="Resize the chat panel" tabindex="0"
+           title="Drag to resize. Double-click to reset. Enter hides or shows the panel."><span class="grip"></span></div>
 
       <div class="col board">
         <div class="board-head">
+          <button id="expand-left" class="ghost icon" hidden title="Show the chat panel" aria-label="Show the chat panel">&#x203A;</button>
           <h1 id="board-title">Send a message to light up the architecture</h1>
+          <div class="seg small" id="view-mode" title="Map: the architecture. Sequence: who called whom, in order. Timeline: where the time went.">
+            <button data-view="map" class="on">Map</button>
+            <button data-view="sequence">Sequence</button>
+            <button data-view="timeline">Timeline</button>
+          </div>
           <div class="seg small" id="map-mode" title="Simple: related parts share a box. Detailed: one box for every mechanism.">
             <button data-map="simple" class="on">Simple</button>
             <button data-map="detailed">Detailed</button>
@@ -80,6 +99,7 @@
           <button id="details-toggle" class="ghost" aria-expanded="false" aria-controls="details">Steps</button>
         </div>
         <div id="board" class="board-svg"></div>
+        <div id="runview" class="runview" hidden></div>
         <div id="caption" class="caption"></div>
         <div class="transport" id="transport">
           <div class="strip" id="strip" role="slider" aria-label="Step" tabindex="0" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></div>
@@ -107,6 +127,8 @@
         </div>
       </div>
 
+      <div class="gutter" id="gutter-right" role="separator" aria-orientation="vertical" aria-label="Resize the step details panel" tabindex="0"
+           title="Drag to resize. Double-click to reset."><span class="grip"></span></div>
       <div class="col inspect" id="details">
         <div class="details-head"><h2>Step details</h2><button id="details-close" class="ghost" aria-label="Close step details">Close</button></div>
         <div id="inspector" class="inspector"></div>
@@ -124,9 +146,11 @@
           <button data-mode="cards">Flashcards</button>
           <button data-mode="exercises">Exercises</button>
         </div>
-        <input id="learn-search" type="search" placeholder="Search 69 terms" aria-label="Search the handbook">
+        <input id="learn-search" type="search" placeholder="Search the handbook" aria-label="Search the handbook">
         <div id="learn-list" class="learn-list"></div>
       </div>
+      <div class="gutter" id="gutter-learn" role="separator" aria-orientation="vertical" aria-label="Resize the list" tabindex="0"
+           title="Drag to resize. Double-click to reset."><span class="grip"></span></div>
       <article id="learn-detail" class="learn-detail"></article>
     </section>
 
@@ -140,10 +164,13 @@
     <section id="view-activity" class="view page" hidden><div id="runs-body"></div></section>
   </main>
 
-  <dialog id="source-dialog" class="source">
-    <header><strong id="source-path"></strong><button id="source-close" class="ghost">Close</button></header>
-    <pre id="source-text"></pre>
+  <dialog id="source-dialog" class="source" aria-labelledby="source-path">
+    <header><strong id="source-path"></strong><span id="source-where" class="hint"></span><button id="source-close" class="ghost">Close</button></header>
+    <div id="source-text" class="source-text" tabindex="0"></div>
   </dialog>
+
+  <!-- A sheet from the bottom on a phone, a small dialog elsewhere: the model picker and More. -->
+  <dialog id="sheet" class="sheet" aria-labelledby="sheet-title"><div id="sheet-body"></div></dialog>
 
   <dialog id="connect-dialog" class="connect" aria-labelledby="connect-title"><div id="connect-body"></div></dialog>
 

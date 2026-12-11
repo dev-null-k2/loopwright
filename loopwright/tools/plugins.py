@@ -65,6 +65,7 @@ def switched_off(home: Path) -> list[str]:
 
 
 def save_settings(home: Path, settings: dict[str, Any]) -> None:
+    Path(home).mkdir(parents=True, exist_ok=True)
     (Path(home) / "settings.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
 
 

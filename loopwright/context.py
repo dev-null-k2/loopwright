@@ -9,7 +9,10 @@ The window is a budget, and it is spent on competing things:
 
   identity         who the agent is and its standing rules
   skills           procedures (names always; a body only when triggered)
-  memory           the few facts the retrieval gate let in
+  profile          who the user is and how they want the agent to work (always)
+  memory index     one line per person, topic and project remembered (always)
+  memory           the subjects the message named, facts to check before this
+                   kind of request, and what the search found
   conversation     recent messages verbatim, older ones as a summary
   tool definitions every tool's schema, on every call
   tool results     what came back during this turn
@@ -67,6 +70,20 @@ COMPACT_PROMPT = """Summarise this conversation so far in under 120 words. Keep 
 number and unresolved request. Drop pleasantries.
 
 {conversation}"""
+
+
+@dataclass
+class MemoryView:
+    """What long-term memory contributes to one prompt (see memory/subjects.py)."""
+    profile: list[dict[str, Any]] = field(default_factory=list)
+    preferences: list[dict[str, Any]] = field(default_factory=list)
+    index: str = ""
+    opened: list[tuple[dict[str, Any], str, list[dict[str, Any]]]] = field(default_factory=list)
+    cued: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+
+def _fact_line(f: dict[str, Any]) -> str:
+    return f"- {f['text']}  [fact {f['id']}{', ' + f['sensitive'] if f.get('sensitive') else ''}]"
 
 
 @dataclass
@@ -147,7 +164,7 @@ def load_identity(home) -> str:
 
 def build(message: str, *, summary: str, history: list[Message], skills: list[Skill], active: list[Skill],
           memories: list[Hit], tool_schemas: list[dict[str, Any]], now: dt.datetime, guardrails: bool = True,
-          plan: str = "", identity: str = IDENTITY) -> Context:
+          plan: str = "", identity: str = IDENTITY, memory: MemoryView | None = None) -> Context:
     """Assemble the system prompt section by section and count each one."""
     sections = [Section("identity", identity, "standing instructions; identical every turn, so it caches well"),
                 Section("now", f"## Now\nToday is {now.strftime('%A')}, {now.strftime('%Y-%m-%d')}. "
@@ -159,10 +176,32 @@ def build(message: str, *, summary: str, history: list[Message], skills: list[Sk
     for skill in active:
         sections.append(Section(f"skill: {skill.name}", f"## Skill: {skill.name}\n{skill.body}",
                                 "level 2: the full procedure, loaded because this message triggered it"))
+    memory = memory or MemoryView()
+    if memory.profile:
+        sections.append(Section("profile", "## About the user (profile)\n" + "\n".join(_fact_line(f) for f in memory.profile),
+                                "who the user is: in every prompt, so kept short, and never sensitive facts"))
+    if memory.preferences:
+        sections.append(Section("preferences", "## How the user wants you to work (preferences)\n"
+                                + "\n".join(_fact_line(f) for f in memory.preferences),
+                                "standing instructions from the user: in every prompt, because they apply to every request"))
+    if memory.index:
+        sections.append(Section("memory index", "## What I remember (the index; open a subject with open_memory)\n" + memory.index,
+                                "one line per person, topic and project: tells the model what exists without paying for every fact"))
+    blocks = []
+    for s, name, facts in memory.opened:
+        other = [n for n in [s["name"], *s["aliases"]] if n.lower() != s["id"].replace("-", " ")]
+        head = f"### {s['id']}{' (' + ', '.join(other) + ')' if other else ''}: opened because the message says \"{name}\""
+        blocks.append(head + ("\n" + "\n".join(_fact_line(f) for f in facts) if facts else "\n- (nothing else stored)"))
+    if memory.cued:
+        cues = sorted({c for c, _ in memory.cued})
+        blocks.append(f"### Check before acting ({', '.join(cues)})\n" + "\n".join(
+            _fact_line(f) + f" (about {f['subject'] if f['subject'] != 'user' else 'the user'})" for _, f in memory.cued))
     if memories:
         lines = "\n".join(f"- {h.text}  [{h.id.replace(':', ' ')}]" for h in memories)
-        sections.append(Section("memory", "## Memory (retrieved for this turn)\n" + lines,
-                                "only what the retrieval gate and the search let through"))
+        blocks.append(("### Found by search\n" if blocks else "") + lines)
+    if blocks:
+        sections.append(Section("memory", "## Memory (retrieved for this turn)\n" + "\n".join(blocks),
+                                "the subjects the message named, facts to check before this kind of request, and what the search let through"))
     if summary:
         sections.append(Section("conversation summary", "## Earlier in this conversation (summary)\n" + summary,
                                 "what compaction kept of the older messages"))

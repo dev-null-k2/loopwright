@@ -14,6 +14,7 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `checkpoint.resume` | Checkpoints | [Checkpointing](glossary.md#checkpointing) |
 | `checkpoint.save` | Checkpoints | [Checkpointing](glossary.md#checkpointing) |
 | `consolidate.episode` | Episodic memory | [Episodic memory](glossary.md#episodic-memory) |
+| `consolidate.error` | Consolidation | [Memory consolidation](glossary.md#consolidation) |
 | `consolidate.extract` | Consolidation | [Memory consolidation](glossary.md#consolidation) |
 | `consolidate.resolve` | Semantic memory | [Memory consolidation](glossary.md#consolidation) |
 | `consolidate.wait` | Consolidation | [Memory consolidation](glossary.md#consolidation) |
@@ -33,9 +34,15 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `loop.observe` | Model gateway | [Agent loop (ReAct)](glossary.md#react-loop) |
 | `loop.stop` | Model gateway | [Stop conditions](glossary.md#stop-conditions) |
 | `mcp.call` | Tools | [MCP client](glossary.md#mcp-client) |
+| `memory.cue` | Retrieval gate | [Check-before cues](glossary.md#check-before) |
 | `memory.episodes` | Episodic memory | [Episodic memory](glossary.md#episodic-memory) |
+| `memory.files` | Semantic memory | [Memory as files](glossary.md#memory-files) |
 | `memory.forget` | Semantic memory | [Forgetting](glossary.md#forgetting) |
 | `memory.gate` | Retrieval gate | [Retrieval gate](glossary.md#retrieval-gate) |
+| `memory.import` | Consolidation | [Importing memory from other assistants](glossary.md#memory-import) |
+| `memory.index` | Memory index | [Memory index](glossary.md#memory-index) |
+| `memory.open` | Semantic memory | [Subjects and aliases](glossary.md#memory-subjects) |
+| `memory.profile` | Profile and preferences | [Profile and preferences](glossary.md#profile-preferences) |
 | `memory.recall` | Semantic memory | [Agentic retrieval](glossary.md#agentic-retrieval) |
 | `memory.search` | Semantic memory | [Semantic memory](glossary.md#semantic-memory) |
 | `memory.write` | Semantic memory | [Hot-path memory write](glossary.md#memory-write) |
@@ -53,6 +60,8 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `schedule.create` | Scheduler | [Standing instructions and persistence](glossary.md#standing-instructions) |
 | `schedule.fire` | Scheduler | [Scheduled and proactive agents](glossary.md#scheduled-agents) |
 | `shell.run` | Tools | [Code execution sandbox](glossary.md#code-sandbox) |
+| `skill.propose` | Skills (procedural) | [Self-improving skills](glossary.md#self-improving-skills) |
+| `skill.refine` | Skills (procedural) | [Self-improving skills](glossary.md#self-improving-skills) |
 | `skills.create` | Skills (procedural) | [Skills (procedural memory)](glossary.md#procedural-memory) |
 | `skills.match` | Skills (procedural) | [Skills (procedural memory)](glossary.md#procedural-memory) |
 | `subagent.return` | Subagents | [Subagents](glossary.md#subagents) |
@@ -62,6 +71,7 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `tool.retry` | Tools | [Tool error handling](glossary.md#tool-errors) |
 | `tool.run` | Tools | [Tool calling](glossary.md#tool-calling) |
 | `toolgate.check` | Tool gate | [Tool gate](glossary.md#tool-gate) |
+| `toolgate.coerce` | Tool gate | [Argument coercion](glossary.md#argument-coercion) |
 | `toolgate.idempotent` | Tool gate | [Idempotency](glossary.md#idempotency) |
 | `toolgate.refuse` | Tool gate | [Tool gate](glossary.md#tool-gate) |
 | `trace.write` | Trace | [Tracing](glossary.md#tracing) |
@@ -83,6 +93,8 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | Scheduler | gateway | [`loopwright/scheduler.py`](../loopwright/scheduler.py) |
 | Input guardrails | safety | [`loopwright/guardrails.py`](../loopwright/guardrails.py) |
 | Working memory | memory | [`loopwright/memory/store.py`](../loopwright/memory/store.py) |
+| Profile and preferences | memory | [`loopwright/memory/subjects.py`](../loopwright/memory/subjects.py) |
+| Memory index | memory | [`loopwright/memory/subjects.py`](../loopwright/memory/subjects.py) |
 | Skills (procedural) | memory | [`loopwright/memory/skills.py`](../loopwright/memory/skills.py) |
 | Retrieval gate | memory | [`loopwright/memory/gate.py`](../loopwright/memory/gate.py) |
 | Semantic memory | memory | [`loopwright/memory/retrieval.py`](../loopwright/memory/retrieval.py) |

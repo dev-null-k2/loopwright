@@ -54,6 +54,7 @@ VARIANTS: dict[str, tuple[dict[str, Any], str]] = {
     "full": ({}, "everything on"),
     "no-memory": ({"memory": False}, "long-term memory off"),
     "always-retrieve": ({"gate": "always"}, "retrieval gate off: search memory on every turn"),
+    "no-index": ({"memory_index": False}, "memory index off: the model sees only what the gate brings in"),
     "no-guardrails": ({"guardrails": False}, "input, tool-result and output guards off"),
     "no-retries": ({"retries": 0, "fallback": False}, "no retries and no fallback model"),
 }
@@ -72,8 +73,14 @@ def load_cases(suite: str) -> list[dict[str, Any]]:
 
 
 def _setup(agent: Agent, setup: dict[str, Any]) -> None:
+    for s in setup.get("subjects", []):
+        agent.store.ensure_subject(s["id"], s.get("kind", "person"), s.get("name", s["id"]))
+        if s.get("aliases"):
+            agent.store.update_subject(s["id"], aliases=s["aliases"])
     for fact in setup.get("facts", []):
-        agent.store.add_fact(fact["text"], fact.get("subject", "user"), fact.get("attr", ""), "eval-setup")
+        agent.store.add_fact(fact["text"], fact.get("subject", "user"), fact.get("attr", ""), "eval-setup",
+                             kind=fact.get("kind", "fact"), sensitive=fact.get("sensitive", ""), cue=fact.get("cue", ""),
+                             status=fact.get("status", "active"), provenance=fact.get("provenance", "stated"))
     for i in range(setup.get("history", 0)):
         agent.store.add_message("default", "user" if i % 2 == 0 else "assistant", f"({i + 1}) {FILLER}")
     for note in setup.get("notes", []):
@@ -100,6 +107,13 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
     if setup.get("enable_tools"):
         (agent.home / "settings.json").write_text(json.dumps({"enabled_tools": setup["enable_tools"]}), encoding="utf-8")
         agent.load_extensions()
+    for spec in setup.get("import", []):              # memory brought in from another assistant, as `memory import` does
+        from loopwright.memory import importers
+        importers.run(agent.home, agent.store, spec["source"], [(n, t) for n, t in spec["files"].items()], commit=True)
+    for skill in setup.get("skills", []):              # a skill as if you had taught it, or a draft the agent wrote
+        from loopwright.memory import skills as sk
+        save = sk.save_draft if skill.get("draft") else sk.save_skill
+        save(agent.home, skill["name"], skill["description"], skill["triggers"], skill["body"], skill.get("meta", {}))
     workspace = agent.home / "workspace"
     for name, text in setup.get("files", {}).items():
         workspace.mkdir(parents=True, exist_ok=True)

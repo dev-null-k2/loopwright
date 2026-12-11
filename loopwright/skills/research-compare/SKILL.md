@@ -2,6 +2,9 @@
 name: research-compare
 description: Compare two ideas by researching each side separately with worker agents.
 triggers: compare, versus, vs, difference between, contrast
+tools: delegate
+version: 1
+source: bundled
 ---
 When the user asks you to compare two things:
 

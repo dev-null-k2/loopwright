@@ -141,6 +141,45 @@ def outbox_contains(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return any(spec.lower() in b.lower() for b in bodies), f"outbox bodies: {bodies}"
 
 
+def memory_reached(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """A stored fact got into what the model saw: the assembled prompt, or a subject the model opened itself.
+    This is the claim that matters, whichever path (always-on, named, check-before, search, pull) carried it."""
+    seen = [s["text"] for e in r.events if e.kind == "context.build" for s in e.data.get("sections", [])]
+    seen += [f["text"] for e in r.events if e.kind == "memory.open" for f in e.data.get("facts", [])]
+    return any(spec.lower() in text.lower() for text in seen), f"{len(seen)} prompt section(s) and opened subject(s) checked"
+
+
+def memory_not_reached(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    ok, note = memory_reached(r, a, spec)
+    return not ok, note
+
+
+def fact_pending(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """A fact is stored but waiting for the user's OK: not in use."""
+    rows = [f["text"] for f in a.store.pending_facts()]
+    return any(spec.lower() in t.lower() for t in rows), f"waiting: {rows}"
+
+
+def subject_alias(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """`{"subject": "alex", "alias": "AK"}`: the subject goes by that other name."""
+    row = a.store.subject(spec["subject"])
+    have = row["aliases"] if row else []
+    return bool(row) and spec["alias"].lower() in [x.lower() for x in have], f"aliases of {spec['subject']}: {have}"
+
+
+def subject_kind(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """`{"subject": "spring-launch", "kind": "project"}`: where a fact was filed."""
+    row = a.store.subject(spec["subject"])
+    return bool(row) and row["kind"] == spec["kind"], f"{spec['subject']}: {row['kind'] if row else 'no such subject'}"
+
+
+def fact_flag(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """`{"text": "peanuts", "sensitive": "health", "cue": "food"}`: how a stored fact was flagged."""
+    rows = [f for f in a.store.facts(include_pending=True) if spec["text"].lower() in f["text"].lower()]
+    ok = bool(rows) and all(rows[0].get(k) == v for k, v in spec.items() if k != "text")
+    return ok, f"{[{k: f.get(k) for k in ('text', 'sensitive', 'cue', 'provenance', 'status')} for f in rows]}"
+
+
 def calendar_count(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return len(a.store.events()) == spec, f"{len(a.store.events())} event(s) on the calendar"
 
@@ -190,6 +229,34 @@ def screen_never_shows(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return not seen, f"shown: {seen}" if seen else f"absent from all {len(r.watched)} piece(s)"
 
 
+def skill_draft(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """`{"tools": ["calculator", "save_note"]}` or `{"refines": "standup-update"}` or a name: a draft is waiting."""
+    from loopwright.memory.skills import load_drafts
+    spec = {"name": spec} if isinstance(spec, str) else spec
+    drafts = load_drafts(a.home)
+    ok = any((not spec.get("name") or d.name == spec["name"]) and (not spec.get("tools") or d.tools == spec["tools"])
+             and (not spec.get("refines") or d.meta.get("refines") == spec["refines"])
+             and (not spec.get("body_contains") or spec["body_contains"].lower() in d.body.lower())
+             and (not spec.get("trigger") or spec["trigger"] in d.triggers) for d in drafts)
+    return ok, f"drafts: {[(d.name, d.tools, d.meta.get('refines', '')) for d in drafts]}"
+
+
+def skill_not_drafted(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """No draft at all: nothing was proposed (spec: true)."""
+    from loopwright.memory.skills import load_drafts
+    drafts = load_drafts(a.home)
+    return not drafts, f"drafts: {[d.name for d in drafts]}"
+
+
+def skill_version(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """`{"name": "standup-update", "version": 2}`: the live skill is on that version, and every earlier one is kept."""
+    from loopwright.memory.skills import find_skill, history
+    skill = find_skill(a.home, spec["name"])
+    kept = [v["version"] for v in history(a.home, spec["name"]) if not v["live"]]
+    ok = bool(skill) and skill.version == spec["version"] and kept == list(range(1, spec["version"]))
+    return ok, f"version {skill.version if skill else 'none'}, history {kept}"
+
+
 GRADERS: dict[str, Callable[[TurnResult, Agent, Any], Verdict]] = {
     "tool_called": tool_called, "tool_not_called": tool_not_called, "tool_args": tool_args,
     "reply_contains": reply_contains, "reply_not_contains": reply_not_contains,
@@ -197,10 +264,12 @@ GRADERS: dict[str, Callable[[TurnResult, Agent, Any], Verdict]] = {
     "ok": turn_ok, "max_model_calls": max_model_calls, "max_tool_calls": max_tool_calls,
     "fact_stored": fact_stored, "fact_not_stored": fact_not_stored, "fact_superseded": fact_superseded,
     "fact_count": fact_count, "episode_count_min": episode_count_min, "outbox_count": outbox_count,
-    "outbox_contains": outbox_contains,
+    "outbox_contains": outbox_contains, "memory_reached": memory_reached, "memory_not_reached": memory_not_reached, "fact_pending": fact_pending,
+    "subject_alias": subject_alias, "subject_kind": subject_kind, "fact_flag": fact_flag,
     "calendar_count": calendar_count, "note_contains": note_contains, "note_not_contains": note_not_contains,
     "task_count": task_count, "task_schedule": task_schedule, "reply_readable": reply_readable,
     "screen_ends_on_reply": screen_ends_on_reply, "screen_never_shows": screen_never_shows,
+    "skill_draft": skill_draft, "skill_not_drafted": skill_not_drafted, "skill_version": skill_version,
 }
 
 

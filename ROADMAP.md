@@ -5,8 +5,11 @@ Roughly in order.
 **Next**
 - Scores for hosted models (Claude through Claude Code, an API model) next to the two small local ones that are
   published in `results/models.md`, and a second run of those to see how far three trials move.
-- What that first run showed the harness should forgive: a small model passed a number as text (`"3"` for `3`)
-  and the tool gate refused the call. Coerce unambiguous values, say so in an event, and measure the difference.
+- Measure what argument repair (new in 0.12) buys a small model: the same comparison with and without it.
+- Memory extraction by a real model, scored against the sentence rules on a labelled set of conversations, and
+  the same for imports: real Claude Code, Codex, Hermes and OpenClaw memory files (shared with permission),
+  labelled, with the rule-based reading scored against them.
+- Skill drafts written by a real model, judged against the rule-written ones on the same turns.
 - A cross-encoder behind the `endpoint` reranker, scored. A 3B chat model as reranker helped the paraphrased
   questions and hurt the easy ones.
 - The chat gateways run against the live services, with the results written up.
@@ -22,8 +25,13 @@ Roughly in order.
 
 Checked against personal-agent harnesses, teaching repositories and observability platforms in November 2026.
 
-- Voice in and out; email, Signal, Matrix and iMessage channels.
-- A skill marketplace, installing a skill from a URL, and agents that rewrite their own skills after a task.
+- Voice that does not depend on the browser (0.12 uses the browser's own speech input and output); email,
+  Signal, Matrix and iMessage channels.
+- Skills that carry their own scripts and resources next to `SKILL.md`, and a public hub that others publish to
+  (0.12 has versioned skills, drafts the agent writes and improves after a task, a bundled hub, hubs you add, and
+  publishing to a hub folder).
+- Imports that read another assistant's memory through its own API or database rather than its Markdown files
+  (0.12 reads the files Claude Code, Codex, Hermes and OpenClaw keep, and pasted ChatGPT memories).
 - Vision-based computer use (the model looking at screenshots), several browser tabs, file upload and download.
 - Prompt versioning, dataset management and human annotation queues, as observability platforms offer.
 - Agent-to-agent handoffs between separately defined agents.

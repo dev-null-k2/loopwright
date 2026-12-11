@@ -126,6 +126,13 @@ function closestRun(message) {
 }
 
 const post = (url, body) => getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+// For actions whose refusal is worth reading: a 4xx comes back as {error}, not as a thrown status code.
+const soft = async (url, body) => {
+  try {
+    const response = await request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return await response.json();
+  } catch (error) { return { error: error.message }; }
+};
 
 export const api = {
   static: false,
@@ -225,6 +232,68 @@ export const api = {
   approve: (call_id, approved) => post("api/approve", { call_id, approved }),
   deleteFact(id) { return getJSON(`api/memory/facts/${id}${this.q()}`, { method: "DELETE" }); },
   resetMemory() { return post("api/memory/reset", { confirm: "reset", space: this.space }); },
+
+  // memory filed by subject: one subject's page, the review queue, corrections, export and import
+  subject(id) { return demo ? demo.subjects?.[id] || null : getJSON(`api/memory/subjects/${encodeURIComponent(id)}${this.q()}`); },
+  reviewFact(id, keep) { return post(`api/memory/facts/${id}/review`, { keep, space: this.space }); },
+  editFact(id, text) { return post(`api/memory/facts/${id}/edit`, { text, space: this.space }); },
+  updateSubject(id, change) { return post(`api/memory/subjects/${encodeURIComponent(id)}`, { ...change, space: this.space }); },
+  forgetSubject(id) { return getJSON(`api/memory/subjects/${encodeURIComponent(id)}${this.q()}`, { method: "DELETE" }); },
+  memoryExport() { return getJSON(`api/memory/export${this.q()}`); },
+
+  // the Data tab: the agent's own SQLite file, read-only
+  dataTables() { return getJSON(`api/data/tables${this.q()}`); },
+  async dataQuery(sql) {
+    const response = await request("api/data/query", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql, space: this.space }) });
+    return response.json();                      // a refused query is a 400 with {error}: shown, not thrown
+  },
+
+  // skills to and from other agents
+  async skillFetch(url) {
+    const response = await request("api/skills/fetch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) });
+    return response.json();
+  },
+  skillInstall(skill) { return post("api/skills/install", { skill, space: this.space }); },
+  skillExport(to, overwrite = false) { return post("api/skills/export", { to, overwrite, space: this.space }); },
+
+  // skills the agent wrote (drafts), their versions, and shared hubs
+  async skills() {
+    if (demo) return { skills: demo.memory.skills, drafts: demo.skillDrafts || [], hubs: [], learning: true };
+    return getJSON(`api/skills${this.q()}`);
+  },
+  async skillHistory(name) { return demo ? { versions: [] } : getJSON(`api/skills/history/${encodeURIComponent(name)}${this.q()}`); },
+  approveDraft(name, edits = null) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/approve`, { edits, space: this.space }); },
+  discardDraft(name) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/discard`, { space: this.space }); },
+  restoreSkill(name, version) { return soft(`api/skills/restore/${encodeURIComponent(name)}`, { version, space: this.space }); },
+  async skillHub() { return demo ? demo.hub || { hubs: [] } : getJSON(`api/skills/hub${this.q()}`); },
+  hubFetch(hub, name) { return soft("api/skills/hub/fetch", { hub, name, space: this.space }); },
+  hubAdd(where) { return soft("api/skills/hub/add", { where, space: this.space }); },
+  hubRemove(where) { return soft("api/skills/hub/remove", { where, space: this.space }); },
+  skillPublish(name, folder, author) { return soft("api/skills/publish", { name, folder, author, space: this.space }); },
+
+  // memory from other assistants: where it was found, then a preview, then the import
+  async importSources() { return demo ? { sources: demo.importSources || [], found: [] } : getJSON(`api/memory/import/sources${this.q()}`); },
+  importRun(payload, commit) {
+    if (demo) return Promise.resolve(demo.importExample ? { ...demo.importExample, recorded: true } : { error: "The recorded demo cannot read files." });
+    return soft("api/memory/import", { ...payload, commit, space: this.space });
+  },
+
+  // practice: flashcards, explain it back, mock rounds, and a judge for one turn
+  async learning() { return demo ? null : getJSON("api/learning"); },
+  cardReview(id, knew) { return post("api/learning/card", { id, knew }); },
+  async explain(lesson, text, provider) {
+    const response = await request("api/learning/explain", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lesson, text, provider }) });
+    return response.json();
+  },
+  async round(body) {
+    const response = await request("api/learning/round", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return response.json();
+  },
+  judgeEstimate(turn, provider) { return getJSON(`api/judge/estimate/${turn}${this.q()}${this.q() ? "&" : "?"}provider=${encodeURIComponent(provider || "auto")}`); },
+  async judge(turn, provider) {
+    const response = await request(`api/judge/${turn}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider, space: this.space }) });
+    return response.json();
+  },
 
   // screenshots the browser agent saved, one per action
   // (from another computer the picture needs the key, so it is fetched and handed over as a blob)

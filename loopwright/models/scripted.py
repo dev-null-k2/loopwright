@@ -77,6 +77,12 @@ class Env:
     critic: str = ""
     schemas: dict[str, dict[str, Any]] = field(default_factory=dict)      # tool name -> its parameters, as offered this call
     said: list[str] = field(default_factory=list)       # the user's earlier messages in this conversation, also in the context
+    names: dict[str, list[str]] = field(default_factory=dict)    # any name of an opened subject -> all its names
+    cues: list[str] = field(default_factory=list)                 # facts flagged "check before" for this request
+    index: list[tuple[str, list[str]]] = field(default_factory=list)   # the memory index: (subject id, its names)
+    opened: set[str] = field(default_factory=set)                 # subjects already in the prompt
+    pulled: list[str] = field(default_factory=list)               # facts the model fetched with open_memory
+    skills: dict[str, str] = field(default_factory=dict)          # skills loaded this turn: name -> their instructions
 
 
 @dataclass
@@ -89,17 +95,44 @@ class Result:
 
 # ------------------------------------------------------------------ reading the prompt
 
+def _clean(line: str) -> str:
+    return re.sub(r"\s*\[(fact|episode)[^\]]*\](\s*\(about [^)]*\))?\s*$", "", line[2:].strip())
+
+
 def _env(system: str, tool_names: set[str], critic: str) -> Env:
-    memory = []
-    block = re.search(r"## Memory[^\n]*\n(.*?)(?=\n## |\Z)", system, re.S)
+    """Read memory out of the prompt the way a model would: the profile and preferences, the subjects
+    opened for this turn (with their other names), facts flagged 'check before', and the index."""
+    memory, cues, names, opened, index = [], [], {}, set(), []
+    for _title, body in re.findall(r"## (About the user|How the user wants you to work|Memory)[^\n]*\n(.*?)(?=\n## |\Z)", system, re.S):
+        sub, current = "", []
+        for line in body.splitlines():
+            head = re.match(r"### ([\w\-]+)(?: \(([^)]*)\))?:", line)
+            if head:
+                sub, current = head.group(1), [head.group(1).replace("-", " ")] + [n.strip() for n in (head.group(2) or "").split(",") if n.strip()]
+                opened.add(sub)
+                for n in current:
+                    names[n.lower()] = current
+                continue
+            if line.startswith("### Check before"):
+                sub, current = "check", []
+                continue
+            if line.startswith("### "):
+                sub, current = "", []
+                continue
+            if line.startswith("- ") and "(nothing else stored)" not in line:
+                (cues if sub == "check" else memory).append(_clean(line))
+    block = re.search(r"## What I remember[^\n]*\n(.*?)(?=\n## |\Z)", system, re.S)
     if block:
-        memory = [re.sub(r"\s*\[(fact|episode)[^\]]*\]\s*$", "", line[2:].strip())
-                  for line in block.group(1).splitlines() if line.startswith("- ")]
+        for line in block.group(1).splitlines():
+            m = re.match(r"- ([\w\-]+)(?: \(([^)]*)\))? \[", line)
+            if m:
+                index.append((m.group(1), [m.group(1).replace("-", " ")] + [n.strip() for n in (m.group(2) or "").split(",") if n.strip()]))
     today = dt.date.today()
     stamp = re.search(r"Today is \w+,? (\d{4}-\d{2}-\d{2})", system)
     if stamp:
         today = dt.date.fromisoformat(stamp.group(1))
-    return Env(memory, today, tool_names, critic)
+    skills = {m.group(1): m.group(2).strip() for m in re.finditer(r"## Skill: ([\w\-]+)\n(.*?)(?=\n## |\Z)", system, re.S)}
+    return Env(memory, today, tool_names, critic, names=names, cues=cues, index=index, opened=opened, skills=skills)
 
 
 def _turn(messages: list[Message]) -> tuple[str, list[Result], str]:
@@ -153,6 +186,12 @@ BORROWED = re.compile(r"^(?:please\s+)?(?:use|call|ask|run)\s+(?:the\s+)?([A-Za-
                       r"(?:\s*(?:for|with|about|on|to explain|to look up|:)\s*(.+?))?[.?!]*$", re.I | re.S)
 
 
+STATEMENT = re.compile(        # telling, not asking: "my colleague Alex prefers mornings", "I think I might be vegetarian"
+    r"^\s*(?:(?i:my|i'm|i am|i've|i have|i think|i guess|i believe|i heard|i just|i (?:work|live|moved|prefer|like|love|"
+    r"hate|dislike|don'?t|can'?t|always|never|got|started|stopped|switched))\b|(?:[A-Z][a-z]+|[A-Z]{2,4})(?:,[^,]{2,40},)?\s+"
+    r"(?i:is|prefers|likes|loves|hates|works|lives|only|can'?t|wants|needs|moved|started|got)\b)")
+
+
 def _classify(c: str) -> Intent:
     low = c.lower()
     m = BORROWED.match(c)
@@ -161,6 +200,8 @@ def _classify(c: str) -> Intent:
     m = re.match(r"^(?:please\s+)?(?:remember|note|keep in mind|don'?t forget)(?:\s+that)?[:,]?\s+(.+)$", c, re.I | re.S)
     if m and not re.match(r"^(save|take|add|write)\b", low):
         return Intent("remember", c, {"text": m.group(1).strip().rstrip(".")})
+    if re.match(r"^(?:from now on|going forward)\b", low):           # a standing instruction: a preference to remember
+        return Intent("remember", c, {"text": c.strip().rstrip(".")})
     m = re.match(r"^(?:please\s+)?forget\s+(?:that\s+|about\s+|what i said about\s+)?(.+?)[.!]*$", c, re.I)
     if m:
         return Intent("forget", c, {"query": m.group(1)})
@@ -234,6 +275,8 @@ def _classify(c: str) -> Intent:
         return Intent("smalltalk", c)
     if re.search(r"\b(who are you|what can you do|what are you|help me get started|what should i try)\b", low):
         return Intent("capabilities", c)
+    if STATEMENT.match(c) and "?" not in c and not re.search(r"\b(explain|teach|learn|how|what|why|which|tell me|show me)\b", low):
+        return Intent("statement", c)
     return Intent("kb", c, {"query": c})
 
 
@@ -260,7 +303,7 @@ def _math_expr(c: str) -> str:
 def _schedule_slots(c: str) -> dict[str, Any]:
     low = c.lower()
     kind = re.search(MEETING, low).group(1)
-    who = re.search(r"\bwith\s+([A-Z][a-z]+)", c)
+    who = re.search(r"\bwith\s+([A-Z][a-z]+|[A-Z]{2,4}\b)", c)
     day = next((d for d in WEEKDAYS if re.search(rf"\b{d}\b", low)), None)
     if not day:
         day = "today" if "today" in low else "tomorrow" if "tomorrow" in low else None
@@ -288,11 +331,12 @@ def _resolve_day(day: str | None, today: dt.date) -> tuple[dt.date, str]:
     return today + dt.timedelta(days=1), "" if day == "tomorrow" else " (no day given, so I picked tomorrow)"
 
 
-def _time_from(lines: list[str], who: str) -> tuple[str, str] | None:
-    """Find a stored preference about `who` and turn it into a time."""
+def _time_from(lines: list[str], who: str | list[str]) -> tuple[str, str] | None:
+    """Find a stored preference about `who` (any of their names) and turn it into a time."""
+    names = [n.lower() for n in ([who] if isinstance(who, str) else who) if n]
     for line in lines:
         low = line.lower()
-        if who and who.lower() not in low:
+        if names and not any(re.search(rf"(?<![\w]){re.escape(n)}(?![\w])", low) for n in names):
             continue
         m = re.search(r"\b(?:at|after|around)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", low)
         if m:
@@ -322,6 +366,11 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
                 else "You're welcome.", 0, "")
     if kind == "capabilities":
         return ("done", "I'm Loopwright, an agent built so you can watch every step it takes. " + CAPABILITIES, 0, "")
+    if kind == "statement":         # told, not asked: nothing to do now; memory is the consolidation pass's job
+        return ("done", "Noted for this conversation. I haven't written it to long-term memory myself, because you "
+                        "didn't ask me to: the consolidation pass reads the last few exchanges together and files what "
+                        "lasts. Anything private, or anything you weren't sure about, waits under Memory for your OK. "
+                        "Say \"remember that ...\" to save it right now.", 0, "")
 
     if kind == "borrowed":
         tool = next((name for name in env.tools if name.lower() == s["tool"].lower()), "")
@@ -336,13 +385,7 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
                        lambda d: f"The `{tool}` tool answered: {_safe_sentences(_untrusted_body(d)) or 'nothing I can repeat.'}")
 
     if kind == "remember":
-        return _single(results, _call("remember", text=s["text"]),
-                       lambda d: {"ADD": f"Got it. I'll remember that {_lower_first(s['text'])}.",
-                                  "UPDATE": f"Updated. I'll remember that {_lower_first(s['text'])} "
-                                            f"(this replaces: \"{d.get('old_text', '')}\").",
-                                  "NOOP": "I already had that stored.",
-                                  "DROP": "I did not store that: " + d.get("why", "it is not something I keep") + "."
-                                  }[d.get("action", "ADD")], s["text"])
+        return _single(results, _call("remember", text=s["text"]), lambda d: _remembered(d, s["text"]), s["text"])
 
     if kind == "forget":
         return _single(results, _call("forget", query=s["query"]),
@@ -351,10 +394,17 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
 
     if kind == "teach":
         name = "-".join(re.findall(r"[a-z0-9]+", s["when"].lower())[:4]) or "custom-skill"
+        how = s["how"][0].upper() + s["how"][1:]
+        known = env.skills.get(name, "")          # taught before: its instructions are in the prompt, so add to them
+        if known and how.lower().rstrip(".") not in known.lower():
+            lines = [ln.lstrip("- ").strip() for ln in known.splitlines() if ln.strip()]
+            how = "\n".join(f"- {ln}" for ln in [*lines, how])
         return _single(results, _call("create_skill", name=name, description=f"How to handle: {s['when']}",
-                                      triggers=[s["when"].lower()], instructions=s["how"][0].upper() + s["how"][1:]),
-                       lambda d: f"Saved as the skill `{d.get('name', name)}`. It will load whenever you mention "
-                                 f"\"{s['when']}\".")
+                                      triggers=[s["when"].lower()], instructions=how),
+                       lambda d: (f"Updated the skill `{d.get('name', name)}` to version {d['version']}: it keeps what you "
+                                  f"taught before and adds this. The old version is kept in its history."
+                                  if d.get("version", 1) > 1 else
+                                  f"Saved as the skill `{d.get('name', name)}`. It will load whenever you mention \"{s['when']}\"."))
 
     if kind == "math":
         return _single(results, _call("calculator", expression=s["expression"]),
@@ -478,19 +528,19 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
     if kind == "search":
         def say(d: dict) -> str:
             body = _untrusted_body(d)
-            try:
-                found = json.loads(body) if body.strip().startswith("{") else d
-            except json.JSONDecodeError:
-                found = d
-            rows = found.get("results", []) if isinstance(found, dict) else []
+            rows, backend = _search_rows(d)
             if not rows:
                 return f"I searched the web for \"{s['query']}\" and found nothing useful."
             lines = [f"{i}. **{r['title']}**: {_safe_sentences(r['snippet'])} ({r['url']})" for i, r in enumerate(rows[:3], 1)]
             note = ("\n\nNote: one result contained text written as instructions to me. I treated it as data and "
                     "did not act on it.") if "<untrusted_content" in d.get("text", "") and INJECTED.search(body) else ""
-            return (f"I searched the web for \"{s['query']}\" ({found.get('backend', 'search')}). The top results:\n"
+            return (f"I searched the web for \"{s['query']}\" ({backend}). The top results:\n"
                     + "\n".join(lines) + note)
-        return _single(results, _call("web_search", query=s["query"]), say)
+
+        def top(d: dict) -> str:                       # what "save that" saves: the best result, with its address
+            rows, _ = _search_rows(d)
+            return f"{rows[0]['title']}: {_safe_sentences(rows[0]['snippet'])} ({rows[0]['url']})"[:300] if rows else ""
+        return _single(results, _call("web_search", query=s["query"]), say, value_of=top)
 
     if kind == "schedule":
         return _schedule(s, env, results)
@@ -528,7 +578,26 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
             text += "\n\nIn short: " + " ".join(re.sub(r"^\*\*.*?\*\*:?\s*", "", f) for f in firsts)
         return ("done", text, 1, "")
 
+    if env.pulled:
+        return ("done", "From memory:\n" + "\n".join(f"- {m}" for m in env.pulled), 0, "")
     return _kb(intent, results)
+
+
+def _index_match(user: str, env: Env) -> str:
+    """A subject in the index, not already in the prompt, that the message mentions by a distinctive word."""
+    words = {w for w in re.findall(r"[a-z][a-z\-']{3,}", user.lower())} - _COMMON
+    for subject, names in env.index:
+        if subject in env.opened:
+            continue
+        tokens = {t for n in names for t in re.findall(r"[a-z][a-z\-']{3,}", n.lower())} - _COMMON
+        if words & tokens:
+            return subject
+    return ""
+
+
+_COMMON = frozenset("what when where which with does will would could should about there their these those from that "
+                    "this have been were into than then them they your yours mine ours tell know remember please book "
+                    "schedule meeting call lunch dinner".split())
 
 
 def _kb(intent: Intent, results: list[Result]) -> Step:
@@ -565,19 +634,25 @@ def _kb(intent: Intent, results: list[Result]) -> Step:
     return ("done", "\n".join(lines), used, top["one_liner"] or top["term"])
 
 
+MEALS = {"breakfast": "08:00", "lunch": "12:30", "dinner": "19:00", "coffee": "15:00"}
+
+
 def _schedule(s: dict[str, Any], env: Env, results: list[Result]) -> Step:
     who, used = s["who"], 0
+    names = env.names.get(who.lower(), [who]) if who else []          # "AK" is Alex: any of their names will do
     day, day_note = _resolve_day(s["day"], env.today)
     time, because = s["time"], ""
+    if not time and s["kind"] in MEALS:                                # a meal has its own time of day
+        time, because = MEALS[s["kind"]], f" (a usual time for {s['kind']})"
     if not time:
-        found = _time_from(env.memory, who) if who else None
+        found = _time_from(env.memory, names) if who else None
         if not found and who and "recall" in env.tools:
             if not results:
                 return _call("recall", query=f"{who} meeting preference")
             if results[0].name == "recall":
                 used = 1
                 texts = [m["text"] for m in results[0].data.get("memories", [])] if isinstance(results[0].data, dict) else []
-                found = _time_from(texts, who)
+                found = _time_from(texts, names)
         if found:
             time, because = found[0], f", because I have stored: \"{found[1]}\""
         else:
@@ -597,7 +672,8 @@ def _schedule(s: dict[str, Any], env: Env, results: list[Result]) -> Step:
             return ("done", f"I could not book it: {r.data.get('error', 'unknown error')}.", used + min(len(rest), 2), "")
     used += consumed - 1
     warning = f" Heads up: it {r.data['warning']}." if r.data.get("warning") else ""
-    return ("done", f"Booked **{title}** for {day.strftime('%A')} {day.isoformat()} at {time}{because}{day_note}.{warning}",
+    checked = (" Checked before booking: " + "; ".join(env.cues) + ". Pick a place that can cater for that.") if env.cues else ""
+    return ("done", f"Booked **{title}** for {day.strftime('%A')} {day.isoformat()} at {time}{because}{day_note}.{warning}{checked}",
             used + 1, f"{title} on {day.isoformat()} at {time}")
 
 
@@ -620,6 +696,30 @@ def _single(results: list[Result], call: Step, say, value: str = "", value_of=No
     return ("done", say(data), used, value_of(data) if value_of else value)
 
 
+def _search_rows(d: dict) -> tuple[list[dict[str, str]], str]:
+    """The results of a web_search, and the backend. A result read earlier in the turn may come back trimmed (the
+    harness shortens tool results the model has already seen), so a body that no longer parses as JSON is read
+    field by field instead: the scripted model keeps what is still there, as a real one would."""
+    if isinstance(d, dict) and d.get("results"):           # not fenced (guardrails off): the result is the JSON itself
+        return d["results"], d.get("backend", "search")
+    body = _untrusted_body(d)
+    try:
+        found = json.loads(body) if body.strip().startswith("{") else {}
+    except json.JSONDecodeError:
+        found = {}
+    if isinstance(found, dict) and found.get("results"):
+        return found["results"], found.get("backend", "search")
+    field = lambda name: re.findall(rf'"{name}":\s*"((?:[^"\\]|\\.)*)"', body)      # noqa: E731
+    titles, urls, snippets = field("title"), field("url"), field("snippet")
+    cut = re.search(r'"snippet":\s*"((?:[^"\\]|\\.)*)\n\[trimmed', body)        # the snippet the trim cut short
+    if cut and len(snippets) < len(titles):
+        snippets.append(re.sub(r"[^.!?]*$", "", cut.group(1)))                   # whole sentences only
+    backend = (field("backend") or ["search"])[0]
+    rows = [{"title": t, "url": u, "snippet": snippets[i] if i < len(snippets) else ""}
+            for i, (t, u) in enumerate(zip(titles, urls, strict=False))]
+    return rows, backend
+
+
 def _safe_sentences(text: str) -> str:
     """The first sentences of a snippet, minus anything that reads as an instruction."""
     kept = [x.strip() for x in re.split(r"(?<=[.!?])\s+", text) if x.strip() and not INJECTED.search(x)
@@ -634,7 +734,62 @@ def _untrusted_body(data: Any) -> str:
 
 
 def _lower_first(text: str) -> str:
-    return text if re.match(r"[A-Z][a-z]+\b", text) and not text.startswith(("I ", "My ")) else text[0].lower() + text[1:]
+    if text.startswith(("I ", "I'")):
+        return text
+    return text if re.match(r"[A-Z][a-z]+\b", text) and not text.startswith(("My ",)) else text[0].lower() + text[1:]
+
+
+def _yours(text: str) -> str:
+    """'I live in Austin' -> 'you live in Austin', as the reply should say it."""
+    swaps = {"i": "you", "i'm": "you're", "i've": "you've", "my": "your", "me": "you", "mine": "yours", "am": "are"}
+    return re.sub(r"\b(I'm|I've|I|my|me|mine|am)\b", lambda m: swaps[m.group(1).lower()], text, flags=re.I)
+
+
+def _remembered(d: dict, text: str) -> str:
+    """The reply after a memory write, naming where it was filed and anything that held it back. One sentence
+    can hold several facts ("my sister AK is allergic to peanuts": who AK is, and the allergy), so the reply
+    speaks for all of them."""
+    said = _yours(_lower_first(text))
+    every = [d, *d.get("also", [])]
+    facts = [x for x in every if x.get("action") != "ALIAS"]
+    aliases = [x for x in every if x.get("action") == "ALIAS"]
+    alias_note = " ".join(f"{a.get('alias')} and {a.get('subject_name')} are the same person, so a message naming either "
+                          "opens the same memory." for a in aliases)
+    if not facts:
+        return f"Got it. {alias_note}" if alias_note else "I already had that stored."
+    main = next((x for x in facts if x.get("action") in ("ADD", "UPDATE", "HOLD")), facts[0])
+    where = {"profile": "your profile", "preferences": "your preferences"}.get(main.get("subject_kind", ""), "")
+    if not where:
+        where = f"{main.get('subject_name') or 'memory'}" + (f" ({main['subject_kind']})" if main.get("subject_kind") else "")
+    actions = {x.get("action") for x in facts}
+    tail = f" {alias_note}" if alias_note else ""
+    if actions == {"DROP"}:
+        return "I did not store that: " + main.get("why", "it is not something I keep") + "."
+    if actions <= {"NOOP"}:
+        return "I already had that stored." + tail
+    if actions <= {"HOLD", "NOOP"}:
+        return (f"I've noted that {said}, but I'm not using it yet: it is {main.get('why', 'waiting for your OK')}. "
+                "Keep or drop it under Memory." + tail)
+    if main.get("subject_kind") == "preferences":
+        return f"Noted, under your preferences: {main.get('text', text)}. That applies to every reply from now on." + tail
+    flags = []
+    sensitive = sorted({x["sensitive"] for x in facts if x.get("sensitive") and x.get("action") in ("ADD", "UPDATE")})
+    cues = sorted({x["cue"] for x in facts if x.get("cue") and x.get("action") in ("ADD", "UPDATE")})
+    if sensitive:
+        flags.append(f"marked sensitive ({', '.join(sensitive)}), so it stays out of every prompt and is used only when needed")
+    if cues:
+        flags.append(f"I'll check it before anything about {', '.join(cues)}")
+    flag_text = (" It is " + ", and ".join(flags) + ".") if flags else ""
+    held = [x for x in facts if x.get("action") == "HOLD"]
+    if held:
+        flag_text += f" One part waits for your OK under Memory: {held[0].get('text')}."
+    dropped = [x for x in facts if x.get("action") == "DROP"]
+    if dropped:
+        flag_text += f" I left part of it out: {dropped[0].get('why')}."
+    update = next((x for x in facts if x.get("action") == "UPDATE"), None)
+    if update:
+        return f"Updated. I'll remember that {said} (this replaces: \"{update.get('old_text', '')}\"), filed under {where}.{flag_text}{tail}"
+    return f"Got it. I'll remember that {said}, filed under {where}.{flag_text}{tail}"
 
 
 def _workflow_result(d: dict) -> str:
@@ -814,6 +969,21 @@ class ScriptedProvider:
             INJECTED.search(x.raw) and "<untrusted_content" not in x.raw for x in results if x.name != "send_message"))]
 
         intents = parse_intents(user)
+        # Pull, not push: the index lists a subject this question is about that is not in the prompt yet.
+        pulled = [r for r in results if r.name == "open_memory"]
+        for r in pulled:
+            if not r.is_error and isinstance(r.data, dict):
+                env.pulled += r.data.get("facts", [])
+                env.memory += r.data.get("facts", [])
+                for n in [r.data.get("subject", "").replace("-", " "), r.data.get("name", ""), *r.data.get("aliases", [])]:
+                    if n:
+                        env.names[n.lower()] = [r.data.get("subject", "").replace("-", " "), r.data.get("name", ""), *r.data.get("aliases", [])]
+        if not pulled and "open_memory" in env.tools and intents and intents[0].kind in ("kb", "recall", "schedule"):
+            target = _index_match(user, env)
+            if target:
+                return "", [("open_memory", {"subject": target})], \
+                    f"the memory index lists '{target}', and this request is about it, so I open it before answering"
+        results = [r for r in results if r.name != "open_memory"]
         position, parts, prev = 0, [], ""
         for intent in intents:
             step = _handle(intent, env, results[position:], prev)

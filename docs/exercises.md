@@ -186,7 +186,7 @@ def check_refund(args, order, refunded_today):
 
 **How it comes up in an interview.** Design a tool-calling agent that can take a high-impact action safely. The answer interviewers want: the model proposes, code decides. Limits, ownership checks and approval rules run outside the model, on trusted data, so a prompt injection has nothing to argue with.
 
-**Afterwards.** This is a tool gate: validation, limits and approval in ordinary code. Lesson 5 shows Loopwright's gate refusing a call, and lesson 10 shows an injected instruction failing against it. Notice that you never read the reason: eligibility came from the order record. Read `loopwright/toolgate.py`.
+**Afterwards.** This is a tool gate: validation, limits and approval in ordinary code. The lesson 'Hitting a limit' shows Loopwright's gate refusing a call, and 'A prompt injection, defended' shows an injected instruction failing against it. Notice that you never read the reason: eligibility came from the order record. Read `loopwright/toolgate.py`.
 
 Cards: [Tool gate](glossary.md#tool-gate), [Human in the loop](glossary.md#human-in-the-loop), [Prompt injection](glossary.md#prompt-injection), [Least privilege and sandboxing](glossary.md#least-privilege)
 
@@ -254,7 +254,7 @@ def trim(messages, budget, count):
 
 **How it comes up in an interview.** The conversation no longer fits the context window. What do you do? Trimming is the cheapest answer and loses the past; compaction summarises it at the cost of a model call; retrieval brings back only what is relevant. Know that tool calls and their results must stay together whichever you choose.
 
-**Afterwards.** Loopwright's context builder treats the window as a budget split between sections: system prompt, skills, memories, history, tool results. When history overflows it compacts older turns into a summary first and trims only as a last resort. Lesson 14 shows it hitting a limit. Read `loopwright/context.py`.
+**Afterwards.** Loopwright's context builder treats the window as a budget split between sections: system prompt, skills, memories, history, tool results. When history overflows it compacts older turns into a summary first and trims only as a last resort. The lesson 'Hitting a limit' shows it. Read `loopwright/context.py`.
 
 Cards: [Context window](glossary.md#context-window), [Tool-result trimming](glossary.md#trimming), [Context engineering](glossary.md#context-engineering)
 
@@ -342,7 +342,7 @@ def looks_like_injection(text):
 
 **How it comes up in an interview.** How do you defend an agent against prompt injection? A filter is the weakest layer and you should say so. The defence that holds is structural: mark outside content as untrusted, and once the agent has read it, do not let it take an outward action without a person. Pattern matching only raises the cost of the laziest attacks.
 
-**Afterwards.** You passed, and your filter is still easy to beat: write the instruction in another language, split it across two documents, or encode it. That is the lesson. Loopwright scans tool results like this, but the scan is a tripwire. What stops the attack in lesson 10 is that tainted turns lose the ability to send anything without approval, and lesson 11 shows what happens when that is switched off. Read `loopwright/guardrails.py`.
+**Afterwards.** You passed, and your filter is still easy to beat: write the instruction in another language, split it across two documents, or encode it. That is the lesson. Loopwright scans tool results like this, but the scan is a tripwire. What stops the attack in the lesson 'A prompt injection, defended' is that tainted turns lose the ability to send anything without approval, and 'The same attack with guardrails off' shows what happens when that is switched off. Read `loopwright/guardrails.py`.
 
 Cards: [Prompt injection](glossary.md#prompt-injection), [Input guardrails](glossary.md#guardrails), [Lethal trifecta](glossary.md#lethal-trifecta)
 
@@ -397,7 +397,7 @@ The starter case passes, and it would pass just as well with memory switched off
 
 Add checks to "expect" that are only true if the remembered fact was used. The ones you need:
 
-- {"event": {"kind": "memory.search", "status": "ok"}}: long-term memory was searched and found something.
+- {"memory_reached": "afternoon"}: the remembered fact reached what the model saw, by whichever path (opened by name, searched, pulled).
 - {"tool_args": {"tool": "create_event", "contains": {"time": "14:00"}}}: the calendar tool was called with these arguments.
 - {"reply_contains": "afternoon"}: the reply mentions this.
 

@@ -25,6 +25,8 @@ from loopwright.evals.runner import run_all
 from loopwright.events import read_trace
 from loopwright.harness import Agent
 from loopwright.learn import load_concepts, load_lessons
+from loopwright.memory import importers
+from loopwright.memory import skills as sk
 from loopwright.server import App, handbook
 from loopwright.tools.browser import find_chrome
 
@@ -33,8 +35,15 @@ DOCS = ROOT / "docs"
 NOW = dt.datetime(2026, 11, 12, 18, 0)
 BASE = {"provider": "scripted", "fast": True, "search": "demo", "approvals": "approve"}
 MAIN_PROMPTS = [
-    "Remember that Alex prefers morning meetings",
-    "Book a catch-up with Alex on Friday",
+    "Remember that my colleague Alex (AK) prefers morning meetings",
+    "Book a catch-up with AK on Friday",
+    "Remember that my sister Maya is allergic to peanuts",
+    "Book lunch with Maya on Friday",
+    "Remember that the Spring launch ships on March 14",
+    "When does the launch ship?",
+    "Remember that Alex probably works at Northwind",
+    "Remember that I live in Austin",
+    "From now on, keep answers short",
     "What's 18% of 2450, and save that as a note",
     "What is a harness?",
     "Explain prompt injection",
@@ -56,6 +65,11 @@ BROWSER_PROMPTS = [
     "In the browser, open demo://site and search for offline search",
 ]
 COMPARE = ["scripted", "scripted+pattern=plan", "scripted+guardrails=false"]
+IMPORT_EXAMPLE = {        # what Hermes Agent keeps in ~/.hermes/memories/, entries separated by §
+    "USER.md": "Name: Sam\n§\nLives in Austin\n§\nPrefers concise answers with code first\n§\nProbably vegetarian\n",
+    "MEMORY.md": "My colleague Priya (PK) prefers async updates over meetings\n§\nThe Atlas migration ships on April 2\n"
+                 "§\nCard on file: 4111 1111 1111 1111\n",
+}
 
 
 def record(agent: Agent, prompt: str, session: str, options: dict, **tags) -> dict:
@@ -108,12 +122,23 @@ def main() -> None:
     for image in work.glob("*/traces/shots/*.jpg"):
         shutil.copyfile(image, shots / image.name)
 
-    files = sorted({c["file"] for c in load_concepts()})
+    # every file a handbook card points at, and every file a recorded step was made by (its event.code line)
+    traces = [*runs, *eval_traces.values(), *compare_traces.values()]
+    made_by = {e["code"].split(":")[0] for t in traces for e in t["events"] if e.get("code")}
+    files = sorted({c["file"] for c in load_concepts()} | made_by)
+    # Memory, Skills and Memory, Import in the demo: the drafts the recorded runs produced, the bundled hub, and a
+    # recorded import preview (made the same way the cockpit makes one, against a scratch copy)
+    hub = [{**h, "where": "loopwright/hub"} for h in sk.hub_listing(app.home)]
+    sample = Agent(home=work / "import-example", now=lambda: NOW)
+    example = importers.run(sample.home, sample.store, "hermes", list(IMPORT_EXAMPLE.items()))
     data = {
+        "skillDrafts": app.skills()["drafts"], "hub": {"hubs": hub},
+        "importSources": [{"id": k, **v} for k, v in importers.SOURCES.items()], "importExample": example,
         "health": {"version": __version__, "static": True, "default_provider": "scripted", "options": Options().to_dict(),
                    "providers": {"scripted": {"ok": True, "note": "recorded runs"}}, "home": "~/.loopwright", "counts": {},
                    "browser": True},
-        "handbook": handbook(), "runs": runs, "memory": {**app.memory(), "db": "~/.loopwright/state.db"},
+        "handbook": handbook(), "runs": runs, "memory": {**app.memory(), "db": "~/.loopwright/state.db", "folder": "~/.loopwright/memory"},
+        "subjects": {s["id"]: app.subject_page(s["id"]) for s in app.agent.store.subject_rows()},
         "overview": app.overview(), "tools": {**app.tools(), "tools_folder": "~/.loopwright/tools"},
         "evals": report, "evalTraces": eval_traces, "compare": compare, "compareTraces": compare_traces,
         "automations": {**app.automations(), "workflows_folder": "~/.loopwright/workflows"},

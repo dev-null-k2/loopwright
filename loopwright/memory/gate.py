@@ -71,8 +71,9 @@ def decide(message: str, subjects: set[str], mode: str = "rules", small_model=No
 
 
 def _by_rules(message: str, query: str, subjects: set[str]) -> GateDecision:
-    words = set(re.findall(r"[a-z][a-z'\-]+", message.lower()))
-    known = sorted(s for s in subjects if s in words)
+    low = message.lower()
+    # a name or alias anywhere in the message, as whole words ("alex", "ak", "spring launch")
+    known = sorted(s for s in subjects if len(s) >= 2 and re.search(rf"(?<![\w]){re.escape(s)}(?![\w])", low))
     if SMALL_TALK.match(message):
         return GateDecision(False, "", "small talk", "rules")
     if MATH.match(message):
@@ -80,7 +81,7 @@ def _by_rules(message: str, query: str, subjects: set[str]) -> GateDecision:
     if WRITE.match(message):
         return GateDecision(False, "", "a memory write, not a read", "rules")
     if known:
-        return GateDecision(True, query, f"mentions someone I know: {', '.join(known)}", "rules")
+        return GateDecision(True, query, f"names a subject in memory: {', '.join(known)}", "rules")
     if ACTION.search(message):
         return GateDecision(True, query, "an action that may depend on preferences", "rules")
     if RECALL.search(message):

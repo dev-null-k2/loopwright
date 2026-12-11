@@ -27,7 +27,7 @@ from typing import Any
 
 from loopwright.config import PACKAGE_DIR
 from loopwright.memory import embedders, kb
-from loopwright.memory.consolidation import Candidate, extract_by_rules, resolve
+from loopwright.memory.consolidation import _WRAPPER, STATUS, Candidate, extract_by_rules, resolve
 from loopwright.memory.retrieval import Index
 from loopwright.tools.registry import Registry, Tool, ToolContext, ToolError, TransientToolError
 
@@ -79,19 +79,22 @@ def clock(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 # ------------------------------------------------------------------ memory
 
 def remember(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """The hot-path memory write: same resolve step as background consolidation."""
+    """The hot-path memory write: same resolve step as background consolidation.
+    The user asked in so many words, so a sensitive fact is kept (and flagged)."""
     text = args["text"].strip()
-    parsed = extract_by_rules([text])
-    candidate = parsed[0] if parsed else Candidate(text, (args.get("subject") or "user").lower())
-    if args.get("subject"):
-        candidate.subject = args["subject"].lower()
-    decision = resolve(ctx.store, candidate, source=f"remember:{ctx.rec.turn_id}")
-    status = {"ADD": "ok", "UPDATE": "ok", "NOOP": "skip", "DROP": "warn"}[decision["action"]]
-    ctx.rec.emit("memory.write", "semantic", f"{decision['action']}: {decision['text'][:70]}",
-                 "A hot-path write: the model chose to store this now, mid-turn. It goes through the same "
-                 "resolve step as background consolidation. " + decision["why"] + ".",
-                 src="tools", status=status, data=decision)
-    return decision
+    asked = text if _WRAPPER.match(text) else f"Remember that {text}"          # the user asked: read it as said that way
+    parsed = extract_by_rules([asked]) or [Candidate(text, (args.get("subject") or "user").lower())]
+    decisions = []
+    for candidate in parsed:
+        if args.get("subject") and candidate.kind != "alias":
+            candidate.subject = args["subject"].lower()
+        decision = resolve(ctx.store, candidate, source=f"remember:{ctx.rec.turn_id}")
+        decisions.append(decision)
+        ctx.rec.emit("memory.write", "semantic", f"{decision['action']}: {decision['text'][:70]}",
+                     "A hot-path write: the model chose to store this now, mid-turn. It goes through the same "
+                     "resolve step as background consolidation. " + decision["why"] + ".",
+                     src="tools", status=STATUS[decision["action"]], data=decision)
+    return {**decisions[0], **({"also": decisions[1:]} if len(decisions) > 1 else {})}
 
 
 def recall(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -100,6 +103,7 @@ def recall(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     hits = (ctx.store.search_facts(args["query"], k=5, embedder=ctx.options.embedder, report=report)
             + ctx.store.search_episodes(args["query"], k=2, embedder=ctx.options.embedder))
     embedders.emit(ctx.rec, report, "semantic")
+    ctx.store.log_uses([int(h.id.split(":")[1]) for h in hits if h.id.startswith("fact:")], ctx.rec.turn_id, "recall")
     ctx.rec.emit("memory.recall", "semantic", f"Recall found {len(hits)} memory item(s)",
                  "Agentic retrieval: the model asked for memory through a tool, with its own query. "
                  "The retrieval gate pushes memory before the loop; this is the pull path, for when "
@@ -109,10 +113,44 @@ def recall(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return {"query": args["query"], "memories": [{"text": h.text, "id": h.id} for h in hits]}
 
 
+def open_memory(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """The index's other half: read one subject the index lists. Pull, not push."""
+    from loopwright.memory import subjects as subj
+    found = subj.find(ctx.store, args["subject"]) or subj.find(ctx.store, args["subject"].replace("-", " "))
+    if not found:
+        raise ToolError(f"no subject called {args['subject']!r} in memory. The index lists the ones that exist.")
+    facts = subj.opened(ctx.store, found["id"])
+    ctx.store.count_use([f["id"] for f in facts])
+    ctx.store.log_uses([f["id"] for f in facts], ctx.rec.turn_id, "open:model")
+    text = subj.section_text(f"## Memory: {found['id']}", facts)
+    ctx.rec.emit("memory.open", "semantic", f"Opened {found['id']} (the model asked for it)",
+                 "Pull, not push: the prompt carries an index of what is remembered, and the model opened one "
+                 f"subject from it. {len(facts)} fact(s), about {subj.tokens(text)} tokens, joined the context; every "
+                 "other subject stayed closed.",
+                 src="tools", data={"subject": found["id"], "name": found["name"], "aliases": found["aliases"],
+                                    "matched_by": "model", "facts": [{"id": f["id"], "text": f["text"], "sensitive": f["sensitive"]} for f in facts],
+                                    "tokens": subj.tokens(text)})
+    return {"subject": found["id"], "name": found["name"], "aliases": found["aliases"], "kind": found["kind"],
+            "facts": [f["text"] for f in facts]}
+
+
 def forget(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """Delete the stored fact that best matches the query. Memory the user
-    cannot correct is memory the user cannot trust."""
-    hits = ctx.store.search_facts(args["query"], k=1)
+    """Delete the stored fact that best matches the query, or everything under a subject when the
+    query names one ("forget everything about the home move"). Memory the user cannot correct is
+    memory the user cannot trust."""
+    from loopwright.memory import subjects as subj
+    query = args["query"].strip()
+    name = re.sub(r"^(?:everything|all)\s+(?:you know\s+)?(?:about\s+)?|^about\s+", "", query, flags=re.I).strip(" .")
+    name = re.sub(r"^(?:the|my|our)\s+", "", name, flags=re.I)
+    target = subj.find(ctx.store, name)            # the query is a subject's name, not words from one fact
+    if target and target["kind"] not in ("profile", "preferences"):
+        count = ctx.store.forget_subject(target["id"])
+        ctx.rec.emit("memory.forget", "semantic", f"Forgot everything about {target['name']} ({count} fact(s))",
+                     "The user asked for a whole subject to be removed, so every fact filed under it is deleted, "
+                     "with its history. Deleted means deleted, not hidden.",
+                     src="tools", data={"subject": target["id"], "facts": count, "query": query})
+        return {"forgotten": True, "text": f"everything about {target['name']} ({count} fact(s))"}
+    hits = ctx.store.search_facts(query, k=1)
     if not hits or hits[0].coverage < 0.5:
         return {"forgotten": False, "why": "no stored fact matches that closely enough"}
     fact_id = int(hits[0].id.split(":")[1])
@@ -120,23 +158,32 @@ def forget(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     ctx.rec.emit("memory.forget", "semantic", f"Forgot: {hits[0].text[:70]}",
                  "The user asked for a memory to be removed, so the row is deleted, not hidden. A memory "
                  "system needs a delete path as much as a write path.",
-                 src="tools", data={"fact_id": fact_id, "text": hits[0].text, "query": args["query"]})
+                 src="tools", data={"fact_id": fact_id, "text": hits[0].text, "query": query})
     return {"forgotten": True, "text": hits[0].text}
 
 
 def create_skill(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """Procedural memory written by the agent itself: a new SKILL.md."""
-    from loopwright.memory.skills import save_skill
+    """Procedural memory you asked for, in so many words: a SKILL.md, live at once. Teaching a skill again
+    makes its next version; the one it replaces is kept in its history."""
+    from loopwright.memory.skills import parse_skill, save_skill
     try:
-        path = save_skill(ctx.home, args["name"], args["description"], args.get("triggers", []), args["instructions"])
+        path = save_skill(ctx.home, args["name"], args["description"], args.get("triggers", []), args["instructions"],
+                          {"source": "you", "from_turn": ctx.rec.turn_id})
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
-    ctx.rec.emit("skills.create", "procedural", f"New skill saved: {path.parent.name}",
-                 "The agent wrote a procedure to disk. From the next turn its one-line description is always in "
-                 "the prompt, and its body loads when a trigger matches. This is how an agent is taught, "
-                 "without retraining anything.",
-                 src="tools", data={"name": path.parent.name, "triggers": args.get("triggers", []), "path": str(path)})
-    return {"saved": True, "name": path.parent.name, "triggers": args.get("triggers", [])}
+    skill = parse_skill(path)
+    version = skill.version if skill else 1
+    old = path.parent / "history" / f"v{version - 1}.md"
+    ctx.rec.emit("skills.create", "procedural",
+                 f"Skill {path.parent.name} updated to version {version}" if version > 1 else f"New skill saved: {path.parent.name}",
+                 ("You taught a skill you had taught before, so this is its next version. The previous text is kept in "
+                  f"skills/{path.parent.name}/history/v{version - 1}.md, and the cockpit shows the two side by side. "
+                  if version > 1 else "The agent wrote a procedure to disk because you asked it to. ")
+                 + "From the next turn its one-line description is always in the prompt, and its body loads when a "
+                 "trigger matches. This is how an agent is taught, without retraining anything.",
+                 src="tools", data={"name": path.parent.name, "triggers": args.get("triggers", []), "path": str(path),
+                                    "version": version, "previous": old.read_text(encoding="utf-8") if old.is_file() else ""})
+    return {"saved": True, "name": path.parent.name, "triggers": args.get("triggers", []), "version": version}
 
 
 def search_knowledge(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -333,14 +380,19 @@ def default_registry() -> Registry:
              calculator),
         Tool("clock", "Get today's date, weekday and the current time.", _obj({}, []), clock),
         Tool("remember", "Store a durable fact about the user or someone they mention, for future conversations. "
-             "Use it when the user asks you to remember something.",
+             "Use it when the user asks you to remember something, or tells you how they want you to work.",
              _obj({"text": {**_S, "description": "one sentence, e.g. 'Alex prefers morning meetings'"},
-                   "subject": {**_S, "description": "'user', or the person's first name"}}, ["text"]),
+                   "subject": {**_S, "description": "'user', 'preferences', a person's first name, or a topic or project"}}, ["text"]),
              remember, effect="write", stage="semantic"),
         Tool("recall", "Search what you have stored about the user and the people they mention. Use it when "
              "you need a preference or past detail that is not already in your context.",
              _obj({"query": _S}, ["query"]), recall, private=True, stage="semantic"),
-        Tool("forget", "Delete a stored fact when the user asks you to forget something.",
+        Tool("open_memory", "Open one subject listed in the memory index (a person, topic or project) and read "
+             "everything stored about it. Use it when the index lists something relevant that is not already in your context.",
+             _obj({"subject": {**_S, "description": "the subject's id as the index shows it, e.g. 'alex' or 'spring-launch'"}}, ["subject"]),
+             open_memory, private=True, stage="semantic"),
+        Tool("forget", "Delete a stored fact when the user asks you to forget something, or everything about one "
+             "person, topic or project.",
              _obj({"query": {**_S, "description": "words that identify the fact to delete"}}, ["query"]),
              forget, effect="write", stage="semantic"),
         Tool("create_skill", "Save a reusable procedure as a skill when the user teaches you how they want a kind "

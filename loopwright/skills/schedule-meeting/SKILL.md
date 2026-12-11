@@ -2,6 +2,9 @@
 name: schedule-meeting
 description: Book a meeting, call or catch-up on the user's calendar, respecting stored preferences.
 triggers: schedule, book, set up a, arrange, meeting, catch-up, catch up, call with, sync with, 1:1
+tools: create_event
+version: 1
+source: bundled
 ---
 When the user asks you to book time with someone:
 

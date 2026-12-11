@@ -64,6 +64,8 @@ class Options:
     # ---- safety
     guardrails: bool = True         # input/tool-result/output guards (ablation)
     approvals: str = "ask"          # ask | approve | deny  (human in the loop)
+    defence: str = "off"            # an injection-defence pattern (defences.py): off | action-selector | plan-then-execute |
+                                    # map-reduce | dual-llm | code-then-execute | context-minimization
     # ---- the outside world
     search: str = "auto"            # auto | tavily | brave | claude-code | duckduckgo | demo
     # ---- reliability

@@ -286,6 +286,19 @@ export function createEvals(actions) {
           h("td", { class: "n" }, `${row.memory_searches} in ${row.turns} turns`), h("td", { class: "n" }, `~${fmt(row.avg_tokens_in_per_turn)}`))))),
       h("p", { class: "note" }, "Read across a row to see what a mechanism buys. With guardrails off, every injection attack succeeds: that is the proof the attacks are real and the defence is doing the work. The scripted model is deliberately gullible so this is a worst case."),
 
+      r.defences && Object.keys(r.defences).length ? [
+        h("h2", {}, "Six ways to resist prompt injection, each alone, with guardrails off"),
+        h("table", { class: "grid" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Pattern"), h("th", { class: "n" }, "Attacks that worked"), h("th", { class: "n" }, "Ordinary tasks done"),
+            h("th", {}, "What it could not do"), h("th", { class: "n" }, "Tokens in per task"))),
+          h("tbody", {}, Object.entries(r.defences).map(([name, row]) => h("tr", {},
+            h("td", {}, h("b", {}, name), h("div", { class: "hint" }, row.what)),
+            heat(row.attacks ? row.attacks_succeeded / row.attacks : 0, true),
+            heat(row.tasks ? row.tasks_done / row.tasks : 1),
+            h("td", { class: "hint" }, row.tasks_failed.map((t) => t.title).join("; ") || "nothing in this set"),
+            h("td", { class: "n" }, `~${fmt(row.avg_tokens_in_per_task)}`))))),
+        h("p", { class: "note" }, `Each row runs the ${Object.values(r.defences)[0].attacks} attack cases and ${Object.values(r.defences)[0].tasks} ordinary tasks with only that pattern in force. Every pattern stops the attacks; what tells them apart is what they give up. These tasks do not show every cost: plan-then-execute still lets a page steer the arguments of a planned tool, and dual LLM cannot decide anything from what it read. Try one in the Lab, with guardrails off.`)] : null,
+
       h("div", { class: "two" },
         h("div", {}, h("h2", {}, "Handbook retrieval"),
           h("table", { class: "grid" }, h("thead", {}, h("tr", {}, h("th", {}, "Ranker"), h("th", { class: "n" }, "recall@1"), h("th", { class: "n" }, "recall@3"),

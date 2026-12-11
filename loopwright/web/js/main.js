@@ -50,6 +50,7 @@ const LAB = [
   ["guardrails", "Guardrails", "Off removes the fence on outside content. Try it with the poisoned page.", "bool"],
   ["tool_search", "Deferred tool loading", "On sends only a few tool schemas and lists the rest by name; the model loads what it needs with search_tools. Compare the context step's token count with it off.", "bool"],
   ["code_mode", "Code mode", "On lets the model run several tool calls as one script, so intermediate results stay out of the context. Try \"What's 18% of 2450, and save that as a note\" and count the model calls.", "bool"],
+  ["defence", "Injection defence", "One of six ways to shape an agent so a web page cannot take it over. Turn Guardrails off, pick one, and summarise demo://poisoned-page: each stops the attack differently, and each costs something (Evals has the numbers).", ["off", "action-selector", "plan-then-execute", "map-reduce", "dual-llm", "code-then-execute", "context-minimization"]],
   ["approvals", "Outside effects", "ask: you approve each one. approve or deny: a fixed policy.", ["ask", "approve", "deny"]],
   ["search", "Web search backend", "auto picks the first one set up. demo is an offline corpus.", ["auto", "demo", "duckduckgo", "tavily", "brave", "claude-code"]],
   ["max_iterations", "Loop round limit", "Set it to 1 and send a two-step request to see the cut-off.", "number"],
@@ -517,6 +518,12 @@ function trailRows(events) {
     else if (e.kind === "guard.grounding" && e.status === "warn") add("guard", "warn", "Not backed by any tool", (d.findings || []).map((f) => `${f.kind}: ${f.text}`).join("; "));
     else if (e.kind === "tools.discover") add("tool", "", "Loaded on request", (d.loaded || []).join(", "));
     else if (e.kind === "code.run") add("tool", e.status === "error" ? "bad" : "", "Ran a tool script", e.status === "error" ? d.error : `${d.tool_calls.length} call(s) inside: ${d.tool_calls.join(", ")}; printed ${d.printed.length} line(s)`);
+    else if (e.kind === "defence.on") add("guard", "", `Defence: ${d.pattern}`, d.rule);
+    else if (e.kind === "defence.plan") add("guard", "", "Tools fixed before reading", (d.allowed || []).join(", ") || "none");
+    else if (e.kind === "defence.map") add("guard", d.dropped?.length ? "warn" : "", `${d.source}: reduced to ${d.facts.length} fact(s)`, d.dropped?.length ? `dropped: ${d.dropped.map((x) => x.why).join(", ")}` : "nothing dropped");
+    else if (e.kind === "defence.quarantine" && d.action === "store") add("guard", "", `Kept out of the prompt as ${d.symbol}`, `${d.source}, ${d.characters} characters the agent never read`);
+    else if (e.kind === "defence.minimize") add("guard", "", "Read with a minimal context", `${d.source}: no tools, memory or conversation`);
+    else if (e.kind === "defence.select" || e.kind === "defence.code") add("guard", "", "Ended without reading the results", e.kind === "defence.code" ? "the script's printout is the reply" : "the results are shown as they came");
     else if (e.kind === "fork.start") add("context", "warn", `Forked from round ${d.step}`,
       (d.changes || []).map((c) => `${c.what}: ${typeof c.after === "string" ? c.after : JSON.stringify(c.after)}`.slice(0, 140)).join("; ") || "nothing changed: a straight re-run");
     else if (e.kind === "hook.run" && e.status === "warn") add("guard", "bad", `Your ${d.event} hook failed`, `${d.stderr || `exit ${d.exit_code}`}; the turn carried on`);

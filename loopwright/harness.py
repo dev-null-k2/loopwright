@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from loopwright import context as ctx_mod
-from loopwright import diagnose, grounding, guardrails, patterns, receipt
+from loopwright import defences, diagnose, grounding, guardrails, patterns, receipt
 from loopwright import workflows as wf
 from loopwright.config import Options, home_dir
 from loopwright.events import Event, Live, Recorder, Sink, new_id, write_trace
@@ -227,16 +227,21 @@ class Agent:
         tools = ToolContext(self.store, self.home, rec, options, self.now)
         off = self.disabled_tools + ([] if options.memory else ["recall", "remember", "forget", "open_memory"]) \
             + ([] if options.memory_index else ["open_memory"]) \
-            + ([] if options.tool_search else ["search_tools"]) + ([] if options.code_mode else ["run_tool_script"])
+            + ([] if options.tool_search else ["search_tools"]) \
+            + ([] if options.code_mode or options.defence == "code-then-execute" else ["run_tool_script"])
         registry = self.registry.without(off)
+        defence = defences.make(options.defence, gateway, rec, registry)
+        for extra in defence.tools() if defence else []:
+            registry.add(extra)
         gate = ToolGate(registry, tools, options, rec, state, approver)
+        gate.defence = defence
         hooks = Hooks(self.home, session, cwd=str(self.home / "workspace"))
         gate.hooks = hooks or None
         if options.tool_search:                  # only a few schemas in the prompt; the rest load on request
             state.deferred = {n for n in registry.names() if n not in ALWAYS}
             tools.catalog = lambda: [(n, registry.get(n).description) for n in sorted(state.deferred - state.loaded)]
             tools.load_tools = lambda names: self._loaded(rec, state, names)
-        if options.code_mode:
+        if options.code_mode or options.defence == "code-then-execute":
             scripted_calls = iter(range(1, 10_000))
             tools.call_tool = lambda name, args: gate.execute(f"script-{next(scripted_calls)}", name, args)
         t = _Turn(message, session, options, rec, gateway, state, tools, registry, gate, time.perf_counter(), hooks=hooks or None)
@@ -326,6 +331,8 @@ class Agent:
                                   identity=ctx_mod.load_identity(self.home), memory=memory, deferred=deferred,
                                   hook_context=t.hook_context)
         t.system, t.messages = built.system, built.messages
+        if t.gate.defence:                       # an injection-defence pattern: announced, planned, and told to the model
+            t.system += t.gate.defence.start(t.message, t.system, t.messages)
         if opts.chaos_fabricate:                 # failure lab: a model that hides a failed tool and guesses instead
             t.system += FABRICATE
             rec.emit("lab.inject", "context", "Failure lab: the model is told to hide failed tools",
@@ -518,6 +525,8 @@ class Agent:
             t.reply = ("The model returned an empty reply. Ask again, or switch to a stronger model: small local models "
                        "sometimes stop without answering.")
             t.empty_reply = True
+        if t.gate.defence:
+            t.reply = t.gate.defence.reveal(t.reply)       # dual LLM: the names filled in, after the model is done
         self._ground(t)
         if t.options.guardrails:
             guarded = guardrails.guard_output(t.reply, t.tools.cited)
@@ -541,6 +550,7 @@ class Agent:
         earlier = [str(m.get("content", "")) for m in t.messages[:here + 1] if m.get("role") != "tool"]   # not the model's own words this turn
         outputs = list(t.state.outputs) + [(str(m.get("name", "")), str(m.get("content", ""))) for m in t.messages if m.get("role") == "tool"]
         outputs += [(e.data.get("id", ""), str(e.data.get("output", ""))) for e in t.rec.find("workflow.node")]
+        outputs += t.gate.defence.outputs() if t.gate.defence else []
         ran = {x["name"] for x in t.state.log if x["ok"]}
         ran |= {str(m.get("name", "")) for m in t.messages[here:] if m.get("role") == "tool" and not m.get("is_error")}  # a resumed turn's earlier calls
         if t.held:
@@ -806,7 +816,7 @@ class Agent:
         ungrounded = [f for e in t.rec.find("guard.output") for f in e.data.get("findings", []) if f["kind"] == "citation"]
         return [
             {"check": "replied", "pass": bool(t.reply.strip()) and t.ok, "note": "" if t.ok else "the model could not answer"},
-            {"check": "loop ended by answering", "pass": bool(t.loop and t.loop.stop in ("answered", "workflow", "hook")),
+            {"check": "loop ended by answering", "pass": bool(t.loop and t.loop.stop in ("answered", "workflow", "hook", "defence")),
              "note": t.loop.stop if t.loop else "no loop ran"},
             {"check": "within budget", "pass": t.gateway.tokens <= t.options.token_budget and t.state.calls <= t.options.max_tool_calls,
              "note": f"{t.gateway.tokens:,} tokens, {t.state.calls} tool call(s)"},

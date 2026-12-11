@@ -45,6 +45,7 @@ from loopwright.events import Recorder
 from loopwright.tools.registry import Registry, ToolContext, ToolError, TransientToolError, to_text, validate
 
 if TYPE_CHECKING:
+    from loopwright.defences import Defence
     from loopwright.hooks import Hooks
 
 MAX_REPEATS = 2            # identical call allowed this many times per turn
@@ -133,6 +134,7 @@ class ToolGate:
         self.registry, self.ctx, self.options, self.rec, self.state = registry, ctx, options, rec, state
         self.approver = approver
         self.hooks: Hooks | None = None          # your PreToolUse / PostToolUse commands (loopwright/hooks.py), set by the harness
+        self.defence: Defence | None = None      # an injection-defence pattern (loopwright/defences.py), set by the harness
 
     # ---------------------------------------------------------------- public
     def schemas(self) -> list[dict[str, Any]]:
@@ -204,6 +206,10 @@ class ToolGate:
                           "The identical call was already made twice this turn. Repeating it is the signature of a stuck loop.",
                           "this exact call was already made twice; do something different")
 
+        barred = self.defence.refuse(name, call_id) if self.defence else ""
+        if self.defence and not check(f"defence: {self.defence.name}", not barred, barred):
+            return refuse(f"Refused {name}: the {self.defence.name} defence", "The injection-defence pattern in force allows "
+                          "no such call, whatever the model was told. It is a rule in code, like the permission policy.", barred)
         decision, why = self._permission(tool)
         check("permission", decision != "deny", f"{decision}: {why}")
         if decision == "deny":
@@ -229,6 +235,13 @@ class ToolGate:
         if decision == "ask" and not self._approved(call_id, tool.name, args, why):
             return ToolOutcome(json.dumps({"error": "the user declined this action", "blocked": True}), True, True)
 
+        if self.defence:
+            try:
+                args = self.defence.fill(name, args, tool.effect == "external")
+            except ToolError as exc:
+                check("defence: names fill text only", False, str(exc))
+                return refuse(f"Refused {name}: outside content cannot choose where it acts", "Dual LLM. A name for outside "
+                              "content may fill in the text a tool sends, never its address, URL or command.", str(exc))
         return self._run(tool, call_id, args)
 
     def _permission(self, tool) -> tuple[str, str]:
@@ -326,6 +339,8 @@ class ToolGate:
                       "not seen it yet.", src="toolgate", dur_ms=dur,
                       data={"tool": tool.name, "args": args, "output": text[:1500], "truncated": truncated,
                             "effect": tool.effect})
+        if self.defence:                         # what the model is handed instead (map-reduce, dual LLM)
+            text = self.defence.result(tool.name, args, text, tool.untrusted)
         if tool.untrusted and self.options.guardrails:
             text = self._guard_result(tool.name, args, text)
         return ToolOutcome(text)

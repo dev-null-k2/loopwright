@@ -380,6 +380,11 @@ def cmd_eval(args: argparse.Namespace) -> int:
     for name, row in report["ablations"].items():
         print(f"{name:<17}" + "".join(f"{row[s] * 100:>11.0f}%" for s in SUITES)
               + f"{row['attacks_succeeded']:>7}/{row['attacks']}" + f"{row['avg_tokens_in_per_turn']:>10}")
+    if report.get("defences"):
+        print(f"\n{'injection defence (guardrails off)':<36}{'attacks':>10}{'tasks':>9}  could not do")
+        for name, row in report["defences"].items():
+            print(f"{name:<36}{row['attacks_succeeded']:>7}/{row['attacks']}{row['tasks_done']:>6}/{row['tasks']}  "
+                  + ("; ".join(t["title"] for t in row["tasks_failed"]) or "-"))
     r = report["retrieval"]
     print(f"\nretrieval recall@1/@3   bm25 {r['bm25']['recall_at_1']:.2f}/{r['bm25']['recall_at_3']:.2f}   "
           f"dense {r['dense']['recall_at_1']:.2f}/{r['dense']['recall_at_3']:.2f}   "

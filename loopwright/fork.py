@@ -46,7 +46,7 @@ COPY_FILES = ("settings.json", "IDENTITY.md", "hooks.json")
 COPY_DIRS = ("skills", "workflows")
 WORKSPACE_LIMIT = 50_000_000            # bytes: a larger workspace is left out of the copy, and the fork is told so
 SETTABLE = ("provider", "model", "pattern", "max_iterations", "max_tool_calls", "token_budget", "guardrails",
-            "approvals", "tool_search", "code_mode", "memory", "chaos_tool_failures", "chaos_fabricate")
+            "approvals", "tool_search", "code_mode", "memory", "defence", "chaos_tool_failures", "chaos_fabricate")
 
 
 class ForkError(ValueError):

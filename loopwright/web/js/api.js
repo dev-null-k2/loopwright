@@ -239,6 +239,7 @@ export const api = {
   saveIdentity(text) { return post("api/identity", { text, space: this.space }); },
   toggleTool(name, enabled) { return post("api/tools/toggle", { name, enabled, space: this.space }); },
   addMcp(server) { return post("api/mcp", { ...server, space: this.space }); },
+  mcpApp(server, uri) { return getJSON(`api/mcp/app?server=${encodeURIComponent(server)}&uri=${encodeURIComponent(uri)}${this.q() ? `&space=${this.space}` : ""}`); },
   removeMcp(name) { return getJSON(`api/mcp/${name}${this.q()}`, { method: "DELETE" }); },
   async evalReport() { return demo ? demo.evals : (await getJSON("api/evals/report")).report; },
   async evalTrace(id) { return demo ? demo.evalTraces[id] : getJSON(`api/evals/trace/${id}`); },

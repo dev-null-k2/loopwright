@@ -204,8 +204,8 @@ function encodeGIF(frames, width, height) {
 "use strict";
 // ---------------------------------------------------------------- the run
 // The page as it arrived, before this script changes anything, so "Download this page" saves the original.
-const SOURCE = `<!doctype html>\n${document.documentElement.outerHTML}`;
-const RUN = (() => { try { return JSON.parse(document.getElementById("run").textContent); } catch { return null; } })();
+let SOURCE = `<!doctype html>\n${document.documentElement.outerHTML}`;
+let RUN = (() => { try { return JSON.parse(document.getElementById("run").textContent); } catch { return null; } })();
 const $ = (id) => document.getElementById(id);
 
 // The architecture, as the cockpit's simple drawing (loopwright/web/js/board.js) has it. A test keeps the two the same.
@@ -486,12 +486,53 @@ async function recordVideo() {
   recorder.stop();
 }
 
+// ---------------------------------------------------------------- as an MCP App
+// Served by Loopwright's MCP server as ui://loopwright/run, this page is drawn by an AI app in a sandboxed frame, with
+// no run inside. It introduces itself to the host (ui/initialize), and the host sends the tool's result, whose
+// structuredContent holds the run (MCP Apps, 2026-01-26). Messages from anywhere but the host frame are ignored.
+let booted = false;
+function mcpApp() {
+  if (RUN || window.parent === window) return false;
+  let asked = 0;
+  const post = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const size = () => post({ method: "ui/notifications/size-changed", params: {
+    width: Math.ceil(document.documentElement.scrollWidth), height: Math.ceil(document.documentElement.scrollHeight) } });
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window.parent || !ev.data || ev.data.jsonrpc !== "2.0") return;
+    const m = ev.data;
+    if (m.id === asked && ("result" in m || "error" in m) && !m.method) { post({ method: "ui/notifications/initialized", params: {} }); return; }
+    if (m.method === "ui/notifications/tool-result" && !booted) {
+      const run = m.params?.structuredContent?.run;
+      if (!run) { $("title").textContent = "The tool sent no run to show"; return; }
+      RUN = run;
+      // (written as <\/script so that this inline script does not end here)
+      SOURCE = SOURCE.replace('<script type="application/json" id="run">null<\/script>',
+        `<script type="application/json" id="run">${JSON.stringify(RUN).replace(/</g, "\\u003c")}<\/script>`);
+      boot();
+      size();
+    } else if (m.method === "ui/resource-teardown" && m.id != null) {
+      post({ id: m.id, result: {} });
+    } else if (m.method && m.id != null) {
+      post({ id: m.id, error: { code: -32601, message: `this app does not handle ${m.method}` } });
+    }
+  });
+  if (window.ResizeObserver) new ResizeObserver(size).observe(document.body);
+  $("title").textContent = "Waiting for the run";
+  $("sub").textContent = "This page is a Loopwright run player; the app that opened it sends the run.";
+  post({ id: ++asked, method: "ui/initialize", params: { protocolVersion: "2026-01-26",
+    appInfo: { name: "loopwright-run", version: "1" }, appCapabilities: { availableDisplayModes: ["inline"] } } });
+  return true;
+}
+
 function boot() {
+  if (booted) return;
+  if (!RUN && mcpApp()) return;
   if (!RUN || !Array.isArray(RUN.events)) {
     $("title").textContent = "This file holds no run";
     $("sub").textContent = "Make one with `loopwright share last`, or Share under a reply in the cockpit.";
     return;
   }
+  booted = true;
   events = RUN.events.filter((e) => BY_STAGE[e.stage]);
   document.title = `${RUN.turn.message || "A run"} · Loopwright`;
   $("title").textContent = RUN.turn.message || "A Loopwright run";

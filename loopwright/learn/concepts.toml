@@ -2017,3 +2017,35 @@ file = "loopwright/agui.py"
 try = "What's 18% of 2450, and save that as a note"
 question = "How would you expose an agent you built to a web front end?"
 answer = "Stream events, not just the final text: the run's start and end, text deltas, each tool call with its arguments and result, and steps, over SSE or WebSockets. Using a standard like AG-UI means existing front ends work without custom glue. I keep the agent's internal trace richer than the UI stream, map the common events, wrap the rest as custom events, and handle the awkward cases explicitly: retracted text, approvals that need a human answer, and errors that must close the stream."
+
+[[concept]]
+id = "mcp-apps"
+term = "MCP Apps"
+aliases = ["mcp app", "mcp ui", "ui resource", "ui://", "interactive tool results", "mcp-ui"]
+pillar = "tools"
+node = "tools"
+kinds = ["mcp.app"]
+one_liner = "An MCP tool that comes with its own interface: a page of HTML the host draws in a sandboxed frame."
+explain = "A tool's result is usually text for the model. MCP Apps (an MCP extension, 2026-01-26) lets a tool also name an interface: a ui:// resource of HTML on the server. A host that supports apps reads it with resources/read, draws it in a sandboxed iframe, and talks to it over postMessage with JSON-RPC: the page introduces itself (ui/initialize), the host sends the call's arguments and result, the page asks to resize or open a link. Loopwright does both sides. Its MCP server's loopwright_ask and loopwright_trace name ui://loopwright/run, the share page's player, which draws the run from the result's structuredContent. As a client it records an mcp.app step after such a call, and the cockpit can draw the interface with the network shut off."
+why = "Some results are better seen than read: a chart, a form, a map, a replay of what an agent did. An interface the server ships works in every host that supports apps, with no code in the host."
+tradeoff = "It is someone else's code running in your app. The sandbox (an opaque origin, a strict content policy, every message checked) is what makes that acceptable; a host that loosens it, or lets the page call tools freely, hands the server a lot of reach."
+file = "loopwright/web/js/mcpapp.js"
+try = "Use handbook__loopwright_ask for What's 2 + 2?"
+question = "How would you let a tool return an interactive UI instead of text, safely?"
+answer = "Have the tool reference a UI resource the host fetches and renders in a sandboxed iframe on a separate origin, with a strict CSP and no network by default, and define a narrow message protocol: initialize, receive the tool's input and result, request a resize, ask to open a link. Anything with side effects, like calling another tool, goes back through the host's normal permission checks. That is the MCP Apps extension's design, and I would keep the model's view of the result as plain text so the UI is an addition, not a dependency."
+
+[[concept]]
+id = "mcp-tasks"
+term = "MCP tasks"
+aliases = ["mcp task", "tasks extension", "long-running tool calls", "tasks/get", "input_required", "async tool call"]
+pillar = "tools"
+node = "tools"
+kinds = ["mcp.task"]
+one_liner = "A long MCP tool call that comes back as a task id to poll, and can stop to ask the client a question."
+explain = "With the tasks extension, a client says on each request that it can handle tasks, and the server decides per call whether to answer at once or with a task: an id, a status (working, input_required, completed, failed, cancelled) and how often to poll. The client calls tasks/get until the task ends, tasks/cancel to stop it, and tasks/update to answer the questions an input_required task asks (an elicitation: a form for a person). Loopwright's MCP server runs loopwright_ask as a task, and when the turn needs approval for an action it asks the client instead of refusing. As a client, Loopwright follows tasks to the end and answers any question with no, since nobody can be asked in the middle of a tool call."
+why = "A tool that takes minutes should not hold an HTTP request open, and a stateless server cannot keep a connection to push the result down. A task is a handle anyone can poll, and it gives a server a proper way to ask for a human decision halfway through."
+tradeoff = "Polling costs requests and adds latency between finishing and noticing. Tasks live in the server's memory with a time to live, so a restart loses them. And a client that cannot ask its user has to answer questions blindly; declining is the safe default."
+file = "loopwright/mcp_server.py"
+try = "Use handbook__loopwright_ask for Send a message to Priya: hi"
+question = "How should an agent tool handle work that takes several minutes or needs a human decision partway through?"
+answer = "Make it asynchronous: return a task handle immediately with a status and poll interval, let the caller poll or subscribe, support cancel, and expire tasks after a TTL. For a human decision, move the task to an input-required state with a structured question, let the caller answer it, and resume. MCP's tasks extension standardises exactly this, which matters for stateless HTTP servers that cannot hold a connection open."

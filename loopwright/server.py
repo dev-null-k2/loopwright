@@ -642,6 +642,18 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
                 return self._json(otel.to_otlp(read_trace(file))) if file.is_file() else self._json({"error": "no such run"}, 404)
+            if path == "/api/mcp/app":                     # an MCP tool's interface (a ui:// resource), read through its server
+                from loopwright.tools import mcp_client
+                query = parse_qs(url.query)
+                server_name, uri = (query.get("server") or [""])[0], (query.get("uri") or [""])[0]
+                agent = app.agent                          # connections are opened with the agent's extensions
+                connection = mcp_client.OPEN.get(f"{agent.home}::{server_name}")
+                if connection is None:
+                    return self._json({"error": f"no MCP server named {server_name!r} is connected"}, 404)
+                try:
+                    return self._json(connection.read_app(uri))
+                except Exception as exc:
+                    return self._json({"error": f"{type(exc).__name__}: {exc}"}, 400)
             if path.startswith("/api/agui/"):              # a recorded turn as AG-UI events
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"

@@ -6,6 +6,7 @@
 //   what exactly       the data: the prompt, the arguments, the scores
 
 import { api } from "./api.js";
+import { mcpApp } from "./mcpapp.js";
 import { promptDiff, tokenGrowth } from "./runview.js";
 import { h, put, pretty, fmt, pillarVar } from "./util.js";
 
@@ -139,6 +140,7 @@ function body(event, events = [], actions = null) {
   const d = event.data || {};
   if (event.kind === "context.build") return [h("h3", {}, `Where the ${fmt(d.total)} tokens went (budget ${fmt(d.budget)})`), ...budget(d)];
   if (event.kind === "model.call") return modelCall(d, event, events, actions);
+  if (event.kind === "mcp.app") return [mcpApp(d), raw(event, d)];
   const memory = memoryBody(event, d);
   if (memory) return [...memory.filter(Boolean), raw(event, d)];
   if (event.kind === "browser.action") {

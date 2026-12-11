@@ -28,6 +28,14 @@ can reach localhost too; the method and tool name in the headers must match
 the body, because a proxy may have routed on the headers; and it listens on
 127.0.0.1 only. Set LOOPWRIGHT_MCP_TOKEN to also require a bearer token.
 
+TWO EXTENSIONS. MCP Apps: loopwright_ask and loopwright_trace name an
+interface, ui://loopwright/run (the share page's player), which a host that
+supports apps draws in a sandboxed frame and fills with the run from the
+tool's structuredContent. Tasks: a client that says it handles them gets
+loopwright_ask back as a task it polls (tasks/get) instead of a call that
+blocks, and an action that needs approval becomes a question for the client
+(status input_required) instead of a refusal.
+
 This file is that protocol by hand, with no SDK, so the wire format is in
 front of you. It is the third gateway into the same harness: a turn started
 here runs the same code as one started in the browser.
@@ -41,11 +49,15 @@ here: there is no human on this channel to approve them.
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import hmac
 import json
 import os
 import sys
+import threading
+import time
 import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -56,6 +68,10 @@ from loopwright.learn import load_concepts
 from loopwright.memory import kb
 from loopwright.memory.consolidation import Candidate, extract_by_rules, resolve
 
+UI_EXT, TASKS_EXT = "io.modelcontextprotocol/ui", "io.modelcontextprotocol/tasks"   # the two extensions this server speaks
+APP_URI, APP_MIME = "ui://loopwright/run", "text/html;profile=mcp-app"
+MISSING_CAPABILITY, RESOURCE_NOT_FOUND = -32021, -32002
+TASK_TTL_MS, TASK_POLL_MS, APPROVAL_WAIT_S = 3_600_000, 500, 600
 MODERN = ["2026-07-28"]                                              # stateless: the version rides on every request
 SUPPORTED = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]   # handshake-based versions still answered
 META = "io.modelcontextprotocol/"
@@ -69,7 +85,8 @@ TOOLS = [
      "description": "Run one turn of the Loopwright agent and get its reply plus the list of steps it took "
                     "(guardrails, memory gate, context, model calls, tool calls). Use it to demonstrate or inspect "
                     "how an agent harness handles a request.",
-     "inputSchema": {"type": "object", "properties": {"message": _S, "session": _S}, "required": ["message"]}},
+     "inputSchema": {"type": "object", "properties": {"message": _S, "session": _S}, "required": ["message"]},
+     "_meta": {"ui": {"resourceUri": APP_URI}}},
     {"name": "loopwright_explain",
      "description": "Explain an agent-design term (harness, retrieval gate, compaction, prompt injection, evals, "
                     "idempotency ...) from the Loopwright handbook: what it is, why it exists, the tradeoff, where it "
@@ -80,7 +97,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "loopwright_trace",
      "description": "Show the recorded steps of a past Loopwright turn. Pass a turn id, or 'last' for the most recent.",
-     "inputSchema": {"type": "object", "properties": {"turn_id": _S}}},
+     "inputSchema": {"type": "object", "properties": {"turn_id": _S}},
+     "_meta": {"ui": {"resourceUri": APP_URI}}},
     {"name": "loopwright_memory_search",
      "description": "Search what the Loopwright agent has stored in long-term memory (facts and episodes).",
      "inputSchema": {"type": "object", "properties": {"query": _S}, "required": ["query"]}},
@@ -90,24 +108,80 @@ TOOLS = [
 ]
 
 
-class Server:
+RESOURCES = [{"uri": APP_URI, "name": "loopwright-run", "title": "A Loopwright run, step by step",
+              "description": "The run player: every step of a turn on the agent's architecture, with the reply. An MCP host "
+                             "that supports apps draws it for loopwright_ask and loopwright_trace.", "mimeType": APP_MIME}]
+
+
+def app_html() -> str:
+    """The share page with no run inside: inside a host's frame it asks for the run over postMessage (web/share.html)."""
+    from loopwright import share
+    return share.TEMPLATE.read_text(encoding="utf-8").replace(share.MARKER, "null")
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class Task:
+    """One tools/call running in the background (the tasks extension). Its fields are what tasks/get reports."""
+
     def __init__(self) -> None:
+        self.id, self.status, self.message = uuid.uuid4().hex, "working", "the turn is running"
+        self.created = self.updated = _now()
+        self.started = time.monotonic()
+        self.result: dict[str, Any] | None = None
+        self.error: dict[str, Any] | None = None
+        self.questions: dict[str, Any] = {}                      # inputRequests: key -> a request to the client
+        self.answers: dict[str, Any] = {}
+        self.answered = threading.Event()
+        self.cancelled = False
+
+    def set(self, status: str, message: str = "") -> None:
+        if self.status in ("completed", "failed", "cancelled"):
+            return                                               # a terminal state is final
+        self.status, self.message, self.updated = status, message or self.message, _now()
+
+    def view(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"taskId": self.id, "status": self.status, "statusMessage": self.message,
+                               "createdAt": self.created, "lastUpdatedAt": self.updated, "ttlMs": TASK_TTL_MS,
+                               "pollIntervalMs": TASK_POLL_MS}
+        if self.status == "completed" and self.result is not None:
+            out["result"] = self.result
+        if self.status == "failed" and self.error is not None:
+            out["error"] = self.error
+        if self.status == "input_required":
+            out["inputRequests"] = dict(self.questions)
+        return out
+
+
+class Server:
+    def __init__(self, home: Any = None) -> None:
+        self.home = home                 # the state folder of the agent behind it: yours, unless a test or an eval says
         self._agent = None
+        self._tasks: dict[str, Task] = {}
+        self._lock = threading.RLock()
 
     @property
     def agent(self):
-        if self._agent is None:         # created lazily so `initialize` answers instantly
-            from loopwright.harness import Agent
-            self._agent = Agent()
-        return self._agent
+        with self._lock:                # a task's thread and a request may both be first
+            if self._agent is None:     # created lazily so `initialize` answers instantly
+                from loopwright.harness import Agent
+                self._agent = Agent(home=self.home)
+            return self._agent
 
     # ------------------------------------------------ the tools
-    def ask(self, args: dict[str, Any]) -> str:
-        options = Options(provider=os.environ.get("LOOPWRIGHT_PROVIDER", "scripted"), approvals="deny")
-        result = self.agent.run_turn(str(args["message"]), session=str(args.get("session") or "mcp"), options=options)
+    def ask(self, args: dict[str, Any], approver: Any = None) -> tuple[str, dict[str, Any]]:
+        """Outside effects are denied: there is nobody on this channel to approve them. Run as a task, the client is
+        asked instead (`approver`)."""
+        from loopwright import share
+        options = Options(provider=os.environ.get("LOOPWRIGHT_PROVIDER", "scripted"), approvals="ask" if approver else "deny")
+        result = self.agent.run_turn(str(args["message"]), session=str(args.get("session") or "mcp"), options=options,
+                                     approver=approver, channel="mcp")
         steps = "\n".join(f"{e.seq:>3}. [{e.stage}] {e.title}" + (f" ({e.status})" if e.status != "ok" else "")
                           for e in result.events)
-        return f"{result.reply}\n\n--- {len(result.events)} steps (turn {result.turn_id}) ---\n{steps}\n\n{result.receipt['line']}"
+        text = f"{result.reply}\n\n--- {len(result.events)} steps (turn {result.turn_id}) ---\n{steps}\n\n{result.receipt['line']}"
+        return text, {"run": share.slim(read_trace(result.trace_path), self.agent.home)}
 
     def explain(self, args: dict[str, Any]) -> str:
         term = str(args["term"]).strip()
@@ -125,7 +199,8 @@ class Server:
     def list_concepts(self, args: dict[str, Any]) -> str:
         return "\n".join(f"- {c['term']}: {c['one_liner']}" for c in load_concepts())
 
-    def trace(self, args: dict[str, Any]) -> str:
+    def trace(self, args: dict[str, Any]) -> str | tuple[str, dict[str, Any]]:
+        from loopwright import share
         home = home_dir()
         turn_id = str(args.get("turn_id") or "last")
         if turn_id == "last":
@@ -139,7 +214,7 @@ class Server:
         trace = read_trace(path)
         lines = [f"Turn {turn_id}: {trace['turn'].get('message', '')}", ""]
         lines += [f"{e['seq']:>3}. [{e['stage']}] {e['title']}\n     {e['detail']}" for e in trace["events"]]
-        return "\n".join(lines + ["", f"Reply: {trace['end'].get('reply', '')}"])
+        return "\n".join(lines + ["", f"Reply: {trace['end'].get('reply', '')}"]), {"run": share.slim(trace, home)}
 
     def memory_search(self, args: dict[str, Any]) -> str:
         hits = self.agent.store.search_facts(str(args["query"]), k=5) + self.agent.store.search_episodes(str(args["query"]), k=2)
@@ -166,15 +241,33 @@ class Server:
 
         if modern and version not in MODERN:
             return fail(UNSUPPORTED_VERSION, "Unsupported protocol version", {"supported": MODERN, "requested": version})
+        client = ((params.get("_meta") or {}).get(f"{META}clientCapabilities") or {}) if modern else {}
+        tasks_ok = isinstance(client, dict) and TASKS_EXT in (client.get("extensions") or {})
         try:
             if method == "server/discover":
-                result: Any = {"supportedVersions": MODERN, "capabilities": {"tools": {}}, "instructions": INSTRUCTIONS,
-                               "ttlMs": 3_600_000, "cacheScope": "public"}
+                result: Any = {"supportedVersions": MODERN, "capabilities": {"tools": {}, "resources": {},
+                                                                              "extensions": {TASKS_EXT: {}}},
+                               "instructions": INSTRUCTIONS, "ttlMs": 3_600_000, "cacheScope": "public"}
             elif method == "initialize" and not modern:
                 wanted = params.get("protocolVersion", "")
                 result = {"protocolVersion": wanted if wanted in SUPPORTED else SUPPORTED[0],
-                          "capabilities": {"tools": {}},
+                          "capabilities": {"tools": {}, "resources": {}},
                           "serverInfo": {"name": "loopwright", "version": __version__}, "instructions": INSTRUCTIONS}
+            elif method == "resources/list":
+                result = {"resources": RESOURCES}
+            elif method == "resources/read":
+                if params.get("uri") != APP_URI:
+                    return fail(RESOURCE_NOT_FOUND, "Resource not found", {"uri": params.get("uri")})
+                result = {"contents": [{"uri": APP_URI, "mimeType": APP_MIME, "text": app_html(),
+                                        "_meta": {"ui": {"prefersBorder": True, "csp": {}}}}]}
+            elif method in ("tasks/get", "tasks/update", "tasks/cancel"):
+                if not tasks_ok:
+                    return fail(MISSING_CAPABILITY, "Missing required client capability",
+                                {"requiredCapabilities": {"extensions": {TASKS_EXT: {}}}})
+                task = self._task(str(params.get("taskId", "")))
+                if task is None:
+                    return fail(-32602, "Unknown or expired taskId", {"taskId": params.get("taskId")})
+                result = self._task_method(method, task, params)
             elif method == "ping" and not modern:           # removed from the protocol in 2026; older clients still send it
                 result = {}
             elif method == "tools/list":
@@ -186,21 +279,96 @@ class Server:
                            "loopwright_memory_search": self.memory_search, "loopwright_remember": self.remember}.get(params.get("name"))
                 if handler is None:
                     return fail(-32602, f"unknown tool {params.get('name')!r}")
-                try:
-                    text, failed = handler(params.get("arguments") or {}), False
-                except KeyError as exc:
-                    text, failed = f"missing argument: {exc}", True
-                except Exception as exc:    # a tool failure is a result the client can read, not a protocol error
-                    text, failed = f"{type(exc).__name__}: {exc}", True
-                result = {"content": [{"type": "text", "text": text}], "isError": failed}
+                if tasks_ok and params.get("name") == "loopwright_ask":     # a whole turn: the client gets a task to poll
+                    result = self._start_task(params.get("arguments") or {})
+                else:
+                    result = self._call(handler, params.get("arguments") or {})
             else:
                 return fail(-32601, f"method not found: {method}")
         except Exception as exc:
             return fail(-32603, f"{type(exc).__name__}: {exc}")
-        if modern:                      # every modern result says it is complete, and who answered
+        if modern:                      # every modern result says it is complete (or a task), and who answered
             result = {"resultType": "complete", **result,
                       "_meta": {f"{META}serverInfo": {"name": "loopwright", "version": __version__}}}
         return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+    @staticmethod
+    def _call(handler: Any, args: dict[str, Any], **extra: Any) -> dict[str, Any]:
+        """Run a tool; a failure is a result the client can read (isError), not a protocol error."""
+        structured = None
+        try:
+            out, failed = handler(args, **extra), False
+            text, structured = out if isinstance(out, tuple) else (out, None)
+        except KeyError as exc:
+            text, failed = f"missing argument: {exc}", True
+        except Exception as exc:
+            text, failed = f"{type(exc).__name__}: {exc}", True
+        return {"content": [{"type": "text", "text": text}], "isError": failed,
+                **({"structuredContent": structured} if structured is not None else {})}
+
+    # ------------------------------------------------ tasks (io.modelcontextprotocol/tasks)
+    def _start_task(self, args: dict[str, Any]) -> dict[str, Any]:
+        task = Task()
+        with self._lock:
+            now = time.monotonic()
+            for old in [t for t in self._tasks.values() if (now - t.started) * 1000 > TASK_TTL_MS]:
+                del self._tasks[old.id]
+            self._tasks[task.id] = task          # registered before it is returned, so tasks/get finds it at once
+
+        def run() -> None:
+            try:
+                result = self._call(self.ask, args, approver=lambda request: self._ask_client(task, request))
+                task.result = result
+                task.set("completed", "the turn finished" + (" with an error" if result["isError"] else ""))
+            except Exception as exc:             # only a failure of the protocol itself is "failed"
+                task.error = {"code": -32603, "message": f"{type(exc).__name__}: {exc}"}
+                task.set("failed", task.error["message"])
+
+        threading.Thread(target=run, daemon=True, name=f"mcp-task-{task.id[:8]}").start()
+        view = task.view()
+        return {"resultType": "task", **{k: view[k] for k in ("taskId", "status", "statusMessage", "createdAt",
+                                                               "lastUpdatedAt", "ttlMs", "pollIntervalMs")}}
+
+    def _ask_client(self, task: Task, request: dict[str, Any]) -> bool:
+        """An action needs approval: the task waits as input_required with the question, until the client answers
+        with tasks/update, cancels, or the wait runs out (which counts as no)."""
+        key = f"approve-{request['call_id']}"
+        task.questions = {key: {"method": "elicitation/create", "params": {
+            "mode": "form",
+            "message": f"Loopwright wants to run {request['tool']} with {json.dumps(request['args'], ensure_ascii=False)[:600]}. "
+                       f"{request.get('why', '')}. Allow it?",
+            "requestedSchema": {"type": "object", "properties": {"approve": {"type": "boolean", "title": "Allow it"}},
+                                "required": ["approve"]}}}}
+        task.answered.clear()
+        task.set("input_required", f"waiting for approval of {request['tool']}")
+        task.answered.wait(APPROVAL_WAIT_S)
+        answer = task.answers.pop(key, None)
+        task.questions = {}
+        task.set("working", "the turn is running")
+        return bool(not task.cancelled and isinstance(answer, dict) and answer.get("action") == "accept"
+                    and (answer.get("content") or {}).get("approve") is True)
+
+    def _task(self, task_id: str) -> Task | None:
+        with self._lock:
+            task = self._tasks.get(task_id)
+        if task and (time.monotonic() - task.started) * 1000 > TASK_TTL_MS:
+            return None
+        return task
+
+    def _task_method(self, method: str, task: Task, params: dict[str, Any]) -> dict[str, Any]:
+        if method == "tasks/get":
+            return task.view()
+        if method == "tasks/update":
+            answers = params.get("inputResponses") if isinstance(params.get("inputResponses"), dict) else {}
+            fresh = {k: v for k, v in answers.items() if k in task.questions}      # answers to nothing outstanding are ignored
+            if fresh:
+                task.answers.update(fresh)
+                task.answered.set()
+            return {}
+        task.cancelled = True                    # tasks/cancel: cooperative; the turn's result is thrown away
+        task.set("cancelled", "cancelled by the client")
+        task.answered.set()
+        return {}
 
 
 def main() -> int:
@@ -291,6 +459,8 @@ def make_http_handler(server: Server) -> type[BaseHTTPRequestHandler]:
                 wanted = {"MCP-Protocol-Version": version, "Mcp-Method": request.get("method")}
                 if request.get("method") == "tools/call":
                     wanted["Mcp-Name"] = params.get("name")
+                elif request.get("method") in ("tasks/get", "tasks/update", "tasks/cancel"):
+                    wanted["Mcp-Name"] = params.get("taskId")
                 for name, value in wanted.items():
                     got = self.headers.get(name)
                     if got is None or header_text(got) != value:
@@ -304,9 +474,9 @@ def make_http_handler(server: Server) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def serve_http(port: int = 8766, host: str = "127.0.0.1") -> ThreadingHTTPServer:
+def serve_http(port: int = 8766, host: str = "127.0.0.1", home: Any = None) -> ThreadingHTTPServer:
     """Start the HTTP transport and return the server (the caller decides whether to block on it)."""
-    return ThreadingHTTPServer((host, port), make_http_handler(Server()))
+    return ThreadingHTTPServer((host, port), make_http_handler(Server(home)))
 
 
 def main_http(port: int = 8766, host: str = "127.0.0.1") -> int:

@@ -91,7 +91,7 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
         import threading
 
         from loopwright.mcp_server import serve_http
-        httpd = serve_http(port=0)
+        httpd = serve_http(port=0, home=agent.home / "mcp-server")       # its own agent's state stays in the case's folder
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         agent._eval_servers = [httpd]
         entry = {"url": f"http://127.0.0.1:{httpd.server_address[1]}/mcp", **({"trust": "read"} if setup["mcp"] == "read" else {})}

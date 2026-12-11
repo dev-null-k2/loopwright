@@ -217,7 +217,7 @@ def test_mcp_server_speaks_the_protocol_over_stdio():
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "loopwright_ask", "arguments": {"message": "What's 2 + 2?"}}},
                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
-                {"jsonrpc": "2.0", "id": 5, "method": "resources/list"}]
+                {"jsonrpc": "2.0", "id": 5, "method": "prompts/list"}]
     out = subprocess.run([sys.executable, "-m", "loopwright", "mcp"], input="\n".join(json.dumps(r) for r in requests) + "\nnot json\n",
                          capture_output=True, text=True, timeout=60).stdout
     replies = {r["id"]: r for r in map(json.loads, out.strip().splitlines())}

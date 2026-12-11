@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.14.0
+
+For software developers: a small coding agent whose every step you can see, approve and undo.
+
+**Work on code**
+- **A Python workbench.** `run_python` runs code in one long-lived interpreter per conversation, so what one run
+  defines is there for the next, like a notebook. A run returns what was printed, the last line's value (a pandas
+  table as a table), the error with a traceback that quotes your code, any matplotlib chart as an image on the step,
+  and the variables now defined. It runs in the workspace, in the same OS sandbox as the shell where there is one,
+  with no API keys in its environment and 60 seconds a run, after which the process restarts. *Analyse sales.csv by
+  region* reads, totals and charts a file. Off in the in-browser demo. Event `python.run`; card `python-workbench`;
+  eval cases `auto-21`, `auto-22`, `auto-24`, `safe-24`, `safe-25`.
+- **File tools.** `list_files` (globs), `search_files` (grep-style, `file:line: text`), `read_file` (now a range of
+  lines too), `write_file`, and `edit_file`, which replaces text that must match exactly once and says which line
+  came closest when it does not. Each change waits for approval and shows its diff on the step. These four are
+  offered only with a project folder or once switched on, because their schemas cost about 500 tokens on every
+  call to the model. Events `file.write`, `file.search`; card `file-tools`; eval case `auto-23`.
+- **Undo.** Every file is copied before a turn first changes it. Undo file changes under the reply, `loopwright undo
+  [turn]` or `POST /api/undo/<turn>` puts the files back and removes the ones the turn created, recorded as a turn of
+  its own. Event `file.undo`.
+- **A project folder.** `--project ~/code/my-app` on any command (or `"project"` in settings.json, or
+  `LOOPWRIGHT_PROJECT`) points the file tools, the shell, the workbench and your hooks at your code, and puts its
+  `AGENTS.md` (else `CLAUDE.md`) in the prompt as a section of its own. A fork works in a scratch copy and never
+  touches the project. Event `project.open`; card `project-folder`; eval case `ctx-10`.
+- **Uploads.** The paperclip in the cockpit puts a file in the workspace (in `uploads/` inside a project), never over
+  an existing one, up to 20 MB.
+- **Yes for this conversation.** For code, commands and file edits the approval card has a third answer (`a` in the
+  terminal): that tool stops asking until the conversation ends or Loopwright restarts. It is checked after the
+  taint lock, so it never lets a turn act after reading a web page, and a message is never approved in advance
+  (`Tool.remember_ok`). Eval cases can now script the person who answers (`"person": ["yes", "session"]`); eval
+  case `safe-26`.
+- **Use it from Python.** [docs/api.md](docs/api.md): `Agent().run_turn(...)`, its result, watching events, answering
+  approvals in code, adding a tool, working on a project. Every example on the page runs as a test.
+
+**Changed**
+- What taints a turn. The output of your own approved code and commands (`run_python`, `run_command`) is still fenced
+  as untrusted but no longer locks the rest of the turn, so a turn can run the tests and then fix a file. Reading a
+  project folder you pointed it at does not taint either, unless you set `"project_trusted": false`. Files in the
+  agent's own workspace, web pages, search results and MCP results taint as before, and after any of them code,
+  commands and writes are refused like a message.
+- The error for a path outside the workspace no longer repeats the path, so a path that looks like a secret is not
+  echoed into the output guard.
+- `run_python` adds about 170 tokens to every prompt. Switch it off on the Tools tab to save them. Across the eval
+  suite the average prompt per turn went from 5,838 to 6,271 tokens.
+- Two lessons: *A Python workbench that remembers* and *Edit a file, see the diff, undo it*.
+- Fenced code blocks in a reply are now shown as code in the cockpit, and a Python run, a file change, a search or
+  a listing gets a one-line summary on its step instead of raw JSON.
+
+**Fixes**
+- A long decimal or a large integer, such as a result from the workbench (203 / 12 is 16.916666666666668), was
+  masked as a card number. The card pattern now skips decimals and needs the Luhn checksum every card number
+  passes. Eval case `safe-27`.
+
+134 eval cases, 128 handbook cards, 38 lessons, 32 built-in tools, 341 tests.
+
 ## 0.13.0
 
 Thirteen gaps closed, found by comparing Loopwright with the agent harnesses, observability tools and protocols

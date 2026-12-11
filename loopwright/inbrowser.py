@@ -64,7 +64,7 @@ def setup(home: str) -> dict[str, Any]:
     Path(home).mkdir(parents=True, exist_ok=True)
     settings = Path(home) / "settings.json"
     if not settings.is_file():
-        settings.write_text(json.dumps({"disabled_tools": ["run_command", "browse_web"]}), encoding="utf-8")
+        settings.write_text(json.dumps({"disabled_tools": ["run_command", "browse_web", "run_python"]}), encoding="utf-8")
     from loopwright.server import App, make_handler
     _app = App(Path(home))
     if IN_A_TAB:

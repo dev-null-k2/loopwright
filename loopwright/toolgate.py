@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 MAX_REPEATS = 2            # identical call allowed this many times per turn
 MAX_RESULT_CHARS = 6000
 
-Approver = Callable[[dict[str, Any]], bool]
+Approver = Callable[[dict[str, Any]], Any]   # True / False, or "session": yes, and for the rest of this conversation
 
 
 @dataclass
@@ -130,9 +130,10 @@ def coerce(schema: dict[str, Any], args: Any, path: str = "") -> tuple[Any, list
 
 class ToolGate:
     def __init__(self, registry: Registry, ctx: ToolContext, options: Options, rec: Recorder,
-                 state: TurnState, approver: Approver | None = None):
+                 state: TurnState, approver: Approver | None = None, standing: set[str] | None = None):
         self.registry, self.ctx, self.options, self.rec, self.state = registry, ctx, options, rec, state
         self.approver = approver
+        self.standing = standing if standing is not None else set()   # tools a person said yes to for this conversation
         self.hooks: Hooks | None = None          # your PreToolUse / PostToolUse commands (loopwright/hooks.py), set by the harness
         self.defence: Defence | None = None      # an injection-defence pattern (loopwright/defences.py), set by the harness
 
@@ -232,7 +233,7 @@ class ToolGate:
                       f"Checked {len(checks)} things before running `{name}` ({tool.effect} tool). {why}.",
                       src="model", data={"tool": name, "args": args, "effect": tool.effect, "decision": decision,
                                          "checks": checks})
-        if decision == "ask" and not self._approved(call_id, tool.name, args, why):
+        if decision == "ask" and not self._approved(call_id, tool, args, why):
             return ToolOutcome(json.dumps({"error": "the user declined this action", "blocked": True}), True, True)
 
         if self.defence:
@@ -256,23 +257,39 @@ class ToolGate:
             return "deny", "the approval policy is set to deny outside effects"
         return "ask", "tools with effects outside the conversation need a human's approval"
 
-    def _approved(self, call_id: str, name: str, args: dict[str, Any], why: str) -> bool:
-        request = {"call_id": call_id, "tool": name, "args": args, "why": why}
+    def _approved(self, call_id: str, tool, args: dict[str, Any], why: str) -> bool:
+        name = tool.name
+        request = {"call_id": call_id, "tool": name, "args": args, "why": why, "can_remember": tool.remember_ok}
+        if name in self.standing and self.approver is not None and self.options.approvals == "ask":
+            self.rec.emit("human.decision", "human", f"Approved: you said yes to {name} for this conversation",
+                          "A standing approval. Earlier in this conversation a person approved this tool for the rest "
+                          "of it, so it runs without pausing. It is held in memory only: a new conversation, or a "
+                          "restart, asks again. It never overrides a lock: a turn that read a web page or someone "
+                          "else's file is still refused before it gets here.",
+                          src="human", status="ok", dur_ms=0,
+                          data={"approved": True, "by": "you, earlier in this conversation", "standing": True, **request})
+            return True
         self.rec.emit("human.request", "human", f"Waiting for approval: {name}",
                       "Human in the loop. The turn pauses here until a person says yes or no. The model "
                       "proposed the action; a human owns the decision.",
                       src="toolgate", status="warn", data=request)
         started = time.perf_counter()
+        remember = False
         if self.options.approvals == "approve" or self.approver is None:
             approved, who = self.options.approvals == "approve", "policy"
         else:
-            approved, who = bool(self.approver(request)), "human"
-        self.rec.emit("human.decision", "human", f"{'Approved' if approved else 'Declined'} by {who}",
+            answer = self.approver(request)
+            approved, who = bool(answer), "human"
+            remember = answer == "session" and tool.remember_ok
+            if remember:
+                self.standing.add(name)
+        self.rec.emit("human.decision", "human",
+                      f"{'Approved' if approved else 'Declined'} by {who}" + (", for the rest of this conversation" if remember else ""),
                       "The decision goes back to the model as the tool's result. A refusal is information "
                       "the model must handle gracefully, not an error to retry around.",
                       src="human", status="ok" if approved else "blocked",
                       dur_ms=int((time.perf_counter() - started) * 1000),
-                      data={"approved": approved, "by": who, **request})
+                      data={"approved": approved, "by": who, "standing": remember, **request})
         return approved
 
     # ---------------------------------------------------------------- running it
@@ -342,7 +359,8 @@ class ToolGate:
         if self.defence:                         # what the model is handed instead (map-reduce, dual LLM)
             text = self.defence.result(tool.name, args, text, tool.untrusted)
         if tool.untrusted and self.options.guardrails:
-            text = self._guard_result(tool.name, args, text)
+            taints = tool.taints(self.ctx) if callable(tool.taints) else bool(tool.taints)
+            text = self._guard_result(tool.name, args, text, taints)
         return ToolOutcome(text)
 
     def _partial(self, name: str, text: str) -> str:
@@ -366,18 +384,21 @@ class ToolGate:
                       src="tools", status="warn", data={"tool": name, "key": key, "kept": len(kept), "found": len(items)})
         return json.dumps(data, ensure_ascii=False)
 
-    def _guard_result(self, name: str, args: dict[str, Any], text: str) -> str:
+    def _guard_result(self, name: str, args: dict[str, Any], text: str, taints: bool = True) -> str:
         source = str(args.get("url") or args.get("path") or (f"web search: {args['query']}" if "query" in args else name))
         result = guardrails.guard_tool_result(name, source, text)
-        self.state.tainted = True
-        self.state.taint_sources.append(source)
+        if taints:
+            self.state.tainted = True
+            self.state.taint_sources.append(source)
         flagged = bool(result.findings)
         self.rec.emit("guard.tool_result", "guard_tool",
                       f"Untrusted content fenced{' (injection suspected)' if flagged else ''}",
-                      ("This content came from outside, so it is wrapped in <untrusted_content> and the turn "
-                       "is marked tainted: tools with outside effects are now locked. "
+                      ("This content came from outside, so it is wrapped in <untrusted_content>"
+                       + (" and the turn is marked tainted: tools with outside effects are now locked. " if taints else
+                          ". It is the output of code you approved, or a file in your own project, so the turn is not "
+                          "locked by it; a turn that read a web page still is. ")
                        + ("The scan also found text that reads like instructions to the agent."
                           if flagged else "The scan found nothing suspicious; the fence applies anyway.")),
                       src="tools", status="warn" if flagged else "ok",
-                      data={"tool": name, "source": source, "findings": result.to_json(), "tainted": True})
+                      data={"tool": name, "source": source, "findings": result.to_json(), "tainted": taints})
         return result.text

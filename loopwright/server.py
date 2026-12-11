@@ -74,7 +74,7 @@ from loopwright.memory.skills import delete_skill, export_skills, fetch_skill, i
 from loopwright.models import pricing
 from loopwright.models.gateway import ModelGateway, available_providers, pick_provider
 from loopwright.tools.browser import find_chrome
-from loopwright.tools.plugins import OPT_IN, add_mcp_server, read_mcp_config, remove_mcp_server, set_tool_enabled
+from loopwright.tools.plugins import OPT_IN, PROJECT_TOOLS, add_mcp_server, read_mcp_config, remove_mcp_server, set_tool_enabled
 
 WEB = PACKAGE_DIR / "web"
 APPROVAL_TIMEOUT_S = 180
@@ -128,6 +128,9 @@ class Job:
             return {"messages": self.messages[after:], "next": len(self.messages), "done": self.done}
 
 
+UPLOAD_LIMIT = 20_000_000          # bytes in one attached file (sent as base64, so about 27 MB over the wire)
+
+
 class App:
     def __init__(self, home: Path | None = None):
         self.root = Path(home) if home else home_dir()
@@ -164,7 +167,8 @@ class App:
             shutil.rmtree(self.root / "classroom", ignore_errors=True)
 
     # ---- approvals: the turn's thread waits here until the browser answers
-    def wait_for_approval(self, request: dict[str, Any]) -> bool:
+    def wait_for_approval(self, request: dict[str, Any]) -> bool | str:
+        """True, False, or "session": yes, and do not ask again for this tool in this conversation."""
         slot = {"event": threading.Event(), "approved": False}
         with self._lock:
             self._pending[request["call_id"]] = slot
@@ -173,12 +177,12 @@ class App:
             self._pending.pop(request["call_id"], None)
         return slot["approved"]
 
-    def answer_approval(self, call_id: str, approved: bool) -> bool:
+    def answer_approval(self, call_id: str, approved: bool, remember: bool = False) -> bool:
         with self._lock:
             slot = self._pending.get(call_id)
         if not slot:
             return False
-        slot["approved"] = approved
+        slot["approved"] = "session" if approved and remember else approved
         slot["event"].set()
         return True
 
@@ -375,7 +379,7 @@ class App:
         agent = self.agent
         rows = [{"name": t.name, "description": t.description, "effect": t.effect, "untrusted": t.untrusted,
                  "private": t.private, "parameters": t.parameters, "enabled": t.name not in agent.disabled_tools,
-                 "opt_in": t.name in OPT_IN,
+                 "opt_in": t.name in OPT_IN, "project_tool": t.name in PROJECT_TOOLS,
                  "origin": "mcp" if "__" in t.name and t.name in agent._extension_tools else
                            "yours" if t.name in agent._extension_tools else "built in"}
                 for t in agent.registry._tools.values()]
@@ -642,6 +646,13 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
                 return self._json(otel.to_otlp(read_trace(file))) if file.is_file() else self._json({"error": "no such run"}, 404)
+            if path == "/api/workspace":                   # the files the agent works on (its workspace, or your project)
+                from loopwright import workspace as ws
+                from loopwright.tools import files as file_tools
+                base = ws.root(app.home)
+                listed = file_tools._files(base, "")[:500]
+                return self._json({"folder": str(base), "project": bool(ws.project(app.home)),
+                                   "files": [{"path": ws.shown(app.home, f), "bytes": f.stat().st_size} for f in listed]})
             if path == "/api/mcp/app":                     # an MCP tool's interface (a ui:// resource), read through its server
                 from loopwright.tools import mcp_client
                 query = parse_qs(url.query)
@@ -736,11 +747,11 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
         def _shot(self, app: App, name: str) -> None:
             safe = "".join(ch for ch in name if ch.isalnum() or ch in "-.")
             target = trace_dir(app.home) / "shots" / safe
-            if not safe.endswith(".jpg") or not target.is_file():
+            if not safe.endswith((".jpg", ".png")) or not target.is_file():
                 return self._json({"error": "no such screenshot"}, 404)
             body = target.read_bytes()
             self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Type", "image/png" if safe.endswith(".png") else "image/jpeg")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -772,7 +783,7 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             if not self._host_ok() or not self._origin_ok():
                 return self._refuse() if self._page() else self._json({"error": "cross-site request refused"}, 403)
             path = urlparse(self.path).path
-            body = self._body(32_000_000 if path == "/api/runs/import" else 1_000_000)     # another agent's session can be large
+            body = self._body(32_000_000 if path in ("/api/runs/import", "/api/workspace/upload") else 1_000_000)  # big bodies, two routes
             app = root_app.use(str(body.get("space", "main")))
             if path == "/api/chat":
                 return self._chat(app, body)
@@ -780,11 +791,21 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 return self._fork(app, body)
             if path == "/api/agui":                       # an AG-UI RunAgentInput in, AG-UI events out, as they happen
                 return self._agui(app, body)
+            if path == "/api/workspace/upload":            # a file you attach, written into the workspace for the agent to use
+                return self._upload(app, body)
+            if path.startswith("/api/undo/"):              # put back the files a turn changed
+                from loopwright.tools import files
+                try:
+                    done, record = files.undo_turn(app.home, path.rsplit("/", 1)[1])
+                except FileNotFoundError as exc:
+                    return self._json({"error": str(exc)}, 404)
+                return self._json({"ok": True, "files": done, "turn_id": record})
             if path == "/api/classroom/reset":
                 root_app.reset_classroom()
                 return self._json({"ok": True})
             if path == "/api/approve":
-                return self._json({"ok": root_app.answer_approval(str(body.get("call_id", "")), bool(body.get("approved")))})
+                return self._json({"ok": root_app.answer_approval(str(body.get("call_id", "")), bool(body.get("approved")),
+                                                                  bool(body.get("remember")))})
             if path == "/api/evals/run":
                 return self._run_evals(app, body)
             if path == "/api/compare":
@@ -1103,6 +1124,29 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                           "reply": f"The fork could not run: {type(exc).__name__}: {exc}"})
 
             self._stream(body, work)
+
+        def _upload(self, app: App, body: dict[str, Any]) -> None:
+            import base64
+            import binascii
+
+            from loopwright import workspace as ws
+            name = Path(str(body.get("name", ""))).name.strip()
+            if not name or name.startswith("."):
+                return self._json({"error": "give the file a name"}, 400)
+            try:
+                data = base64.b64decode(str(body.get("base64", "")), validate=True)
+            except (binascii.Error, ValueError):
+                return self._json({"error": "the file did not arrive whole (base64 expected)"}, 400)
+            if len(data) > UPLOAD_LIMIT:
+                return self._json({"error": f"files up to {UPLOAD_LIMIT // 1_000_000} MB"}, 413)
+            folder = ws.root(app.home) / ("uploads" if ws.project(app.home) else "")
+            folder.mkdir(parents=True, exist_ok=True)
+            target, n = folder / name, 1
+            while target.exists():               # never overwrite: report.csv, report-2.csv ...
+                n += 1
+                target = folder / f"{Path(name).stem}-{n}{Path(name).suffix}"
+            target.write_bytes(data)
+            return self._json({"ok": True, "path": ws.shown(app.home, target), "bytes": len(data)})
 
         def _agui(self, app: App, body: dict[str, Any]) -> None:
             try:

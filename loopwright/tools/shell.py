@@ -85,8 +85,8 @@ def run_command(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     command = args["command"].strip()
     if not command:
         raise ToolError("give a command to run")
-    workspace = (ctx.home / "workspace").resolve()
-    workspace.mkdir(parents=True, exist_ok=True)
+    from loopwright import workspace as ws
+    workspace = ws.root(ctx.home)
     prefix, sandbox, note = sandbox_for(workspace)
     shell = ["cmd", "/c", command] if platform.system() == "Windows" else ["/bin/sh", "-c", command]
     started = time.perf_counter()
@@ -106,7 +106,7 @@ def run_command(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
                  f"scrubbed environment (no API keys) and a {TIMEOUT}-second limit. Isolation: {note}.",
                  src="toolgate", status="warn" if code or timed_out else "ok", dur_ms=dur,
                  data={"command": command, "exit_code": code, "sandbox": sandbox, "sandbox_note": note,
-                       "cwd": "workspace", "timed_out": timed_out, "stdout": out[:1500], "stderr": err[:800]})
+                       "cwd": str(workspace), "timed_out": timed_out, "stdout": out[:1500], "stderr": err[:800]})
     return {"exit_code": code, "stdout": out[:MAX_OUTPUT], "stderr": err[:1000], "sandbox": sandbox,
             **({"timed_out": True} if timed_out else {})}
 
@@ -118,4 +118,4 @@ def shell_tool() -> Tool:
         "tool does (listing or searching files, running a script). The user must approve every command.",
         {"type": "object", "properties": {"command": {"type": "string", "description": "one shell command, e.g. ls -la"}},
          "required": ["command"], "additionalProperties": False},
-        run_command, effect="external", untrusted=True)
+        run_command, effect="external", untrusted=True, taints=False, remember_ok=True)

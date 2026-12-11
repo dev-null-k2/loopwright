@@ -29,6 +29,11 @@ def _isolated(tmp_path, monkeypatch):
     local._found.update(at=0.0, value=None)
     local._text_only.clear()
     reset_breakers()
+    monkeypatch.setenv("LOOPWRIGHT_PROJECT", "")             # recorded, so whatever a test sets is undone after it
+    monkeypatch.delenv("LOOPWRIGHT_PROJECT")
+    yield
+    from loopwright.tools import workbench
+    workbench.shutdown()                                                   # no Python process outlives its test
 
 
 @pytest.fixture
@@ -147,12 +152,14 @@ def server(tmp_path, monkeypatch):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
 
-    def call(path, body=None, method=None, headers=None):
+    def call(path, body=None, method=None, headers=None, raw=False):
         request = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None,
                                          method=method or ("POST" if body is not None else "GET"),
                                          headers={"content-type": "application/json", **(headers or {})})
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
+                if raw:                                  # bytes and headers, for an image or a download
+                    return response.status, response.read(), response.headers
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read().decode()

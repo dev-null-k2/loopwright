@@ -456,6 +456,37 @@ takeaway = "A shell replaces a hundred tools and is arbitrary code execution. Th
 concepts = ["code-sandbox", "human-in-the-loop", "least-privilege"]
 
 [[lesson]]
+id = "python-workbench"
+title = "A Python workbench that remembers"
+goal = "Run code in two turns and see the second one use what the first defined, under the same controls as the shell."
+before = ["run python: prices = [12.5, 8.0, 30.25]"]
+prompt = "run python: sum(prices) / len(prices)"
+options = { approvals = "ask" }
+watch = [
+  { kind = "human.request", say = "Code waits for a person, like a command. In the cockpit the card also offers Yes for this conversation: this tool stops asking until the conversation ends, and still never runs after the turn read a web page." },
+  { kind = "python.run", say = "Open this step. `prices` was set by the turn before and is still there: one Python process per conversation, like a notebook. You get the last line's value, what was printed, and every variable now defined." },
+  { kind = "guard.tool_result", say = "The output is fenced as untrusted, because code can print a web page. But it does not lock the turn: you approved this code, so the agent may go on to write a file or run the tests." },
+]
+takeaway = "A code interpreter turns an agent into an analyst: load once, then ask in steps. It is still a language model's code on your machine, so it gets the shell's controls: approval, the OS sandbox, no keys, a time limit."
+concepts = ["python-workbench", "code-sandbox", "human-in-the-loop"]
+
+[[lesson]]
+id = "edit-and-undo"
+title = "Edit a file, see the diff, undo it"
+goal = "Have the agent change a file by exact text, read the change as a diff, and put it back."
+enable = ["write_file", "edit_file", "list_files", "search_files"]
+before = ["Create a file stats.py with def average(xs): return sum(xs)"]
+prompt = "In stats.py, replace \"return sum(xs)\" with \"return sum(xs) / len(xs)\""
+options = { approvals = "ask" }
+watch = [
+  { kind = "toolgate.check", say = "edit_file changes something outside the conversation, so it is an outside-effect tool: no change happens on the model's word alone." },
+  { kind = "human.request", say = "You see the file and the exact text to replace before anything changes. Press Approve." },
+  { kind = "file.write", say = "Open this step: the change as a unified diff, one line out and one line in. The old version was copied first, so Undo file changes under the reply puts it back (or `loopwright undo` in a terminal)." },
+]
+takeaway = "Edit by exact text that must occur once, not by line numbers the model guessed. Show every change as a diff before and after, and keep a way back. Point it at your own code with --project."
+concepts = ["file-tools", "human-in-the-loop", "project-folder"]
+
+[[lesson]]
 id = "schedule"
 title = "Scheduling a task"
 goal = "Ask for something to happen every weekday, and see why saving that request needs your approval."

@@ -155,11 +155,14 @@ def scratch_home(home: Path) -> tuple[Path, list[str]]:
     for name in COPY_DIRS:
         if (home / name).is_dir():
             shutil.copytree(home / name, scratch / name)
-    workspace = home / "workspace"
+    (scratch / "SCRATCH").write_text("a fork's scratch copy: never the project folder itself\n", encoding="utf-8")
+    from loopwright import workspace as ws
+    workspace = ws.project(home) or home / "workspace"
     if workspace.is_dir():
-        size = sum(p.stat().st_size for p in workspace.rglob("*") if p.is_file())
+        size = sum(p.stat().st_size for p in workspace.rglob("*")
+                   if p.is_file() and not set(p.relative_to(workspace).parts) & ws.SKIP_DIRS)
         if size <= WORKSPACE_LIMIT:
-            shutil.copytree(workspace, scratch / "workspace", symlinks=True)
+            shutil.copytree(workspace, scratch / "workspace", symlinks=True, ignore=shutil.ignore_patterns(*ws.SKIP_DIRS))
         else:
             notes.append(f"the workspace ({size // 1_000_000} MB) was too large to copy, so the fork starts with an empty one")
     if (home / "mcp.json").is_file() or (home / "tools").is_dir():

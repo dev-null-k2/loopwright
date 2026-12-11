@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from loopwright import context as ctx_mod
-from loopwright import defences, diagnose, grounding, guardrails, patterns, receipt
+from loopwright import defences, diagnose, grounding, guardrails, patterns, receipt, workspace
 from loopwright import workflows as wf
 from loopwright.config import Options, home_dir
 from loopwright.events import Event, Live, Recorder, Sink, new_id, write_trace
@@ -132,6 +132,7 @@ class Agent:
         self.now = now or dt.datetime.now
         self.registry = registry or default_registry()
         self._providers = providers          # tests inject fake models here
+        self.standing: dict[str, set[str]] = {}   # session -> tools a person approved for the rest of it (memory only)
         self.load_extensions()
 
     def load_extensions(self) -> None:
@@ -224,7 +225,7 @@ class Agent:
         rec = Recorder(turn_id, sinks, live=live)
         gateway = ModelGateway(options, rec, home=self.home, providers=list(self._providers) if self._providers else None)
         state = TurnState(chaos_left=options.chaos_tool_failures)
-        tools = ToolContext(self.store, self.home, rec, options, self.now)
+        tools = ToolContext(self.store, self.home, rec, options, self.now, session=session)
         off = self.disabled_tools + ([] if options.memory else ["recall", "remember", "forget", "open_memory"]) \
             + ([] if options.memory_index else ["open_memory"]) \
             + ([] if options.tool_search else ["search_tools"]) \
@@ -233,9 +234,9 @@ class Agent:
         defence = defences.make(options.defence, gateway, rec, registry)
         for extra in defence.tools() if defence else []:
             registry.add(extra)
-        gate = ToolGate(registry, tools, options, rec, state, approver)
+        gate = ToolGate(registry, tools, options, rec, state, approver, standing=self.standing.setdefault(session, set()))
         gate.defence = defence
-        hooks = Hooks(self.home, session, cwd=str(self.home / "workspace"))
+        hooks = Hooks(self.home, session, cwd=str(workspace.root(self.home)))
         gate.hooks = hooks or None
         if options.tool_search:                  # only a few schemas in the prompt; the rest load on request
             state.deferred = {n for n in registry.names() if n not in ALWAYS}
@@ -318,11 +319,12 @@ class Agent:
                      f"That is about {shown:,} tokens of schemas instead of {every:,}.",
                      src="procedural", data={"sent": [s["name"] for s in t.gate.schemas()], "deferred": deferred,
                                              "tokens_sent": shown, "tokens_all": every, "tokens_saved": every - shown})
+        project = self._project(t)
         built = ctx_mod.build(t.message, summary=summary, history=history, skills=skills,
                               active=[s for s, _ in matched], memories=t.memories,
                               tool_schemas=t.gate.schemas(), now=self.now(), guardrails=opts.guardrails,
                               identity=ctx_mod.load_identity(self.home), memory=memory, deferred=deferred,
-                              hook_context=t.hook_context)
+                              hook_context=t.hook_context, project=project)
         # 8 ---- planner (optional)
         if opts.pattern == "plan":
             plan = patterns.make_plan(t.gateway, built.system, built.messages, rec)
@@ -330,7 +332,7 @@ class Agent:
                                   active=[s for s, _ in matched], memories=t.memories,
                                   tool_schemas=t.gate.schemas(), now=self.now(), guardrails=opts.guardrails, plan=plan,
                                   identity=ctx_mod.load_identity(self.home), memory=memory, deferred=deferred,
-                                  hook_context=t.hook_context)
+                                  hook_context=t.hook_context, project=project)
         t.system, t.messages = built.system, built.messages
         if t.gate.defence:                       # an injection-defence pattern: announced, planned, and told to the model
             t.system += t.gate.defence.start(t.message, t.system, t.messages)
@@ -350,6 +352,23 @@ class Agent:
                      "sections": [{"name": s.name, "tokens": s.tokens, "note": s.note, "text": s.text} for s in built.sections],
                      "history_tokens": built.history_tokens, "tools_tokens": built.tools_tokens,
                      "tool_count": len(t.gate.schemas()), "total": built.total, "budget": opts.context_budget, "pct": pct})
+
+    def _project(self, t: _Turn) -> tuple[str, str, str]:
+        """(folder, instruction file, its text) when you pointed the agent at a project folder; empty otherwise."""
+        folder = workspace.project(self.home)
+        if folder is None:
+            return "", "", ""
+        name, text = workspace.instructions(self.home)
+        t.rec.emit("project.open", "context", f"Project: {folder.name}" + (f", with its {name}" if name else ""),
+                   "You pointed the agent at a project folder, so the file tools, the shell and the Python workbench work "
+                   "there instead of in its own workspace. "
+                   + (f"The project's own instructions ({name}) go into the prompt, as a coding agent reads them. "
+                      if name else "It has no AGENTS.md or CLAUDE.md, so no project instructions are added. ")
+                   + ("Reading its files does not lock the shell: it is your code."
+                      if workspace.trusted(self.home) else "It is marked untrusted, so reading its files locks outside effects."),
+                   src="working", data={"folder": str(folder), "instructions": name, "chars": len(text),
+                                        "trusted": workspace.trusted(self.home)})
+        return str(folder), name, text
 
     def _retrieve(self, t: _Turn) -> list[Hit]:
         """Memory reaches the prompt four ways, in this order: the profile and preferences (always), the

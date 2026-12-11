@@ -35,6 +35,9 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `defence.select` | Model gateway | [Action-selector pattern](glossary.md#action-selector) |
 | `diagnose.cause` | Evals | [Root-cause analysis of a failed turn](glossary.md#root-cause) |
 | `evals.online` | Evals | [Online evals](glossary.md#online-evals) |
+| `file.search` | Tools | [File tools, diffs and undo](glossary.md#file-tools) |
+| `file.undo` | Tools | [File tools, diffs and undo](glossary.md#file-tools) |
+| `file.write` | Tools | [File tools, diffs and undo](glossary.md#file-tools) |
 | `fork.start` | Checkpoints | [Forking a run](glossary.md#fork) |
 | `gateway.receive` | Gateway | [Harness](glossary.md#harness) |
 | `guard.grounding` | Output guardrails | [Hallucination and grounding](glossary.md#hallucination) |
@@ -73,6 +76,8 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `model.stream` | Reply | [Streaming](glossary.md#streaming) |
 | `model.window` | Model gateway | [Context window](glossary.md#context-window) |
 | `plan.made` | Planner | [Plan-and-execute](glossary.md#plan-and-execute) |
+| `project.open` | Context builder | [Project folder and project instructions](glossary.md#project-folder) |
+| `python.run` | Tools | [Python workbench (code interpreter)](glossary.md#python-workbench) |
 | `reply.send` | Reply | [Harness](glossary.md#harness) |
 | `rerank.run` | Knowledge base (RAG) | [Reranking](glossary.md#reranking) |
 | `schedule.create` | Scheduler | [Standing instructions and persistence](glossary.md#standing-instructions) |

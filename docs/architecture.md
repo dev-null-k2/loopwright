@@ -97,6 +97,14 @@ watching (evals, scheduled tasks, a piped `loopwright ask`) nothing is streamed.
 own tool registry and its own gate. Research workers (`delegate`), the browser worker (`browse_web`) and a
 workflow's `agent` steps are all that one function. What a worker read taints the turn that receives its summary.
 
+**One folder for everything that touches files.** [`workspace.py`](../loopwright/workspace.py) answers "where do
+the file tools, the shell, the Python workbench and the hooks work?" once: the agent's own folder, or the project
+you named with `--project`. Every path is resolved and checked against it. A project's `AGENTS.md` becomes a prompt
+section, and its trust setting decides whether reading it taints the turn. A fork marks its scratch home so it
+never resolves to the real project. Each `run_python` call goes to one long-lived interpreter per conversation
+([`tools/workbench.py`](../loopwright/tools/workbench.py)); each file change is backed up before it happens, so a
+turn's edits can be undone as a turn of their own ([`tools/files.py`](../loopwright/tools/files.py)).
+
 **Who started the turn changes what it may do, and nothing else.** A scheduled task runs the ordinary `run_turn`
 with `approvals=deny`. A chat gateway runs it with an approver that asks in words. There is no separate code path
 for unattended or remote use to get wrong.
@@ -114,7 +122,9 @@ state.db        SQLite: messages, sessions, subjects, facts (and which turn used
                 each use of a skill with how that turn went
 memory/         a readable Markdown copy of long-term memory, one file per subject, rewritten when it changes
 learning.json   your flashcard boxes, explain-it-back answers and mock-round scorecards
-traces/         one JSONL file per turn; traces/shots/ holds the browser agent's screenshots
+traces/         one JSONL file per turn; traces/shots/ holds the browser agent's screenshots and the workbench's charts
+workspace/      the agent's own folder for files, commands and Python (unless you set a project)
+undo/           a copy of each file before a turn changed it, so `loopwright undo` can put it back
 workflows/      your workflow files (bundled ones live in the package)
 evals/          mine.jsonl: eval cases you saved from your own runs
 compare/        the last model comparison and its traces
@@ -123,7 +133,8 @@ skills/         your skills, each with history/ (earlier versions); _drafts/ hol
                 (bundled skills and the bundled hub live in the package)
 tools/          your Python tools
 mcp.json        MCP servers to connect
-settings.json   tools you switched off (or opt-in tools you switched on), and the skill hubs you added
+settings.json   tools you switched off (or opt-in tools you switched on), the skill hubs you added, and a project
+                folder ("project", "project_trusted")
 IDENTITY.md     your identity prompt, if you replaced it
 classroom/      the scratch copy the lessons run in
 ```

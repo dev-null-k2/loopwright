@@ -27,6 +27,7 @@ const SUGGESTIONS = [
   ["Check before", "Book lunch with Maya on Friday"],
   ["Index", "When does the launch ship?"],
   ["Loop", "What's 18% of 2450, and save that as a note"],
+  ["Python", "run python: [n * n for n in range(1, 8)]"],
   ["Handbook", "What is a harness?"],
   ["Workers", "Compare BM25 and embeddings"],
   ["Web", "Search the web for agent evaluation best practices"],
@@ -449,6 +450,12 @@ function oneLine(output) {
   let d;
   const fenced = /<untrusted_content[^>]*>\n?([\s\S]*?)\n?<\/untrusted_content>/.exec(String(output));
   try { d = JSON.parse(fenced ? fenced[1] : output); } catch { return String(fenced ? fenced[1] : output).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 110); }
+  if ("variables" in d && "ok" in d) {             // run_python
+    if (d.error) return String(d.error).trim().split("\n").pop().slice(0, 110);
+    if (d.table) return `a table, ${(d.table.shape || []).join(" x ")}${d.charts ? `; ${d.charts}` : ""}`;
+    if (d.result != null) return `= ${String(d.result).slice(0, 100)}${d.charts ? `; ${d.charts}` : ""}`;
+    return (d.stdout || "").trim().split("\n")[0].slice(0, 110) || d.charts || "ran, printed nothing";
+  }
   if (d.error) return d.error;
   if ("exit_code" in d) return `exit ${d.exit_code}: ${(d.stdout || d.stderr || "no output").trim().split("\n")[0].slice(0, 90)}`;
   if (d.final_url) return `${d.actions} browser action(s), ended on ${d.final_url}`;
@@ -457,7 +464,10 @@ function oneLine(output) {
   if (d.tasks) return `${d.count} scheduled task(s)`;
   if (d.schedule) return `task #${d.id}: ${d.runs}`;
   if (d.cancelled) return `task #${d.cancelled} cancelled`;
-  if ("result" in d) return `${d.expression} = ${d.result}`;
+  if ("lines_added" in d) return `${d.created ? "created" : "changed"} ${d.path} (+${d.lines_added} -${d.lines_removed})`;
+  if (d.matches && "files_searched" in d) return `${d.matches.length} match(es) in ${d.files_searched} file(s)`;
+  if (d.files && "count" in d) return `${d.count} file(s) in ${d.folder}`;
+  if ("result" in d && "expression" in d) return `${d.expression} = ${d.result}`;
   if (d.action) return `${d.action}: ${d.text}`;
   if (d.created) return `"${d.title}" on ${d.date} at ${d.time}`;
   if (d.passages) return `${d.passages.length} passage(s): ${d.passages.map((p) => p.term).join(", ")}`;
@@ -497,7 +507,7 @@ function trailRows(events) {
     else if (e.kind === "tool.run") add("tool", "", d.tool, oneLine(d.output), { args: d.args, output: d.output });
     else if (e.kind === "tool.error") add("tool", "bad", d.tool, `failed: ${d.error}`, { args: d.args ?? {}, output: d.error });
     else if (e.kind === "toolgate.refuse") add("tool", "bad", d.tool, `refused: ${d.reason}`, { args: d.args ?? {}, output: d.reason });
-    else if (e.kind === "human.decision") add("approval", d.approved ? "" : "bad", d.approved ? "Approved" : "Declined", `by ${d.by}`);
+    else if (e.kind === "human.decision") add("approval", d.approved ? "" : "bad", d.approved ? "Approved" : "Declined", !d.standing ? `by ${d.by}` : d.by === "human" ? "by human, for the rest of this conversation" : d.by);
     else if (e.kind === "guard.tool_result") add("guard", e.status === "warn" ? "warn" : "", "Fenced as untrusted", d.findings?.length ? `injection suspected: ${d.findings[0].label}` : d.source);
     else if (e.kind === "guard.input" && e.status === "warn") add("guard", "warn", "Masked a secret", "something shaped like a credential was removed from the message");
     else if (e.kind === "guard.output" && e.status === "warn") add("guard", "warn", "Output check", d.empty_reply_replaced ? "the model returned nothing" : `${d.findings?.length || 0} finding(s)`);
@@ -518,6 +528,10 @@ function trailRows(events) {
     else if (e.kind === "guard.grounding" && e.status === "warn") add("guard", "warn", "Not backed by any tool", (d.findings || []).map((f) => `${f.kind}: ${f.text}`).join("; "));
     else if (e.kind === "tools.discover") add("tool", "", "Loaded on request", (d.loaded || []).join(", "));
     else if (e.kind === "code.run") add("tool", e.status === "error" ? "bad" : "", "Ran a tool script", e.status === "error" ? d.error : `${d.tool_calls.length} call(s) inside: ${d.tool_calls.join(", ")}; printed ${d.printed.length} line(s)`);
+    else if (e.kind === "python.run") add("tool", d.error ? "bad" : "", "Python", d.error ? String(d.error).trim().split("\n").pop() :
+      `${String(d.stdout || d.result || "").trim().split("\n")[0].slice(0, 110) || "ran"}${d.figures?.length ? ` · ${d.figures.length} chart(s)` : ""}`);
+    else if (e.kind === "file.write") add("tool", "", `${d.created ? "Created" : "Edited"} ${d.path}`, `+${d.added} -${d.removed} lines`);
+    else if (e.kind === "file.undo") add("tool", "", "Undid file changes", (d.files || []).map((f) => `${f.path}: ${f.action}`).join("; "));
     else if (e.kind === "defence.on") add("guard", "", `Defence: ${d.pattern}`, d.rule);
     else if (e.kind === "defence.plan") add("guard", "", "Tools fixed before reading", (d.allowed || []).join(", ") || "none");
     else if (e.kind === "defence.map") add("guard", d.dropped?.length ? "warn" : "", `${d.source}: reduced to ${d.facts.length} fact(s)`, d.dropped?.length ? `dropped: ${d.dropped.map((x) => x.why).join(", ")}` : "nothing dropped");
@@ -534,7 +548,14 @@ function trailRows(events) {
   return rows;
 }
 
-const showArgs = (args) => Object.entries(args || {}).map(([k, v]) => `${k}: ${typeof v === "string" ? `"${v}"` : JSON.stringify(v)}`).join(", ");
+// One line per call: a long text (code, a file's content) is cut to its first line; the whole of it is one click
+// away, under "Arguments and raw output".
+const clip = (v) => {
+  const lines = v.split("\n");
+  const first = lines[0].length > 70 ? `${lines[0].slice(0, 70)}…` : lines[0];
+  return lines.length > 1 ? `${first} … (${lines.length} lines)` : first;
+};
+const showArgs = (args) => Object.entries(args || {}).map(([k, v]) => `${k}: ${typeof v === "string" ? `"${clip(v)}"` : JSON.stringify(v)}`).join(", ");
 
 function trailNode(m, upTo) {
   const rows = trailRows(upTo == null ? m.events : m.events.filter((e) => e.seq <= upTo));
@@ -661,6 +682,8 @@ function agentNode(m) {
       h("div", { class: "meta" },
         m.events.length ? h("button", { onclick: () => loadRun(m.events, { title: m.prompt, turn: m }) }, "Replay") : null,
         m.events.length ? h("button", { title: "This run as one HTML file anyone can open and play, with a GIF button", onclick: () => shareRun(m) }, "Share") : null,
+        m.events.some((e) => e.kind === "file.write") && m.result?.turn_id && !m.undone && !api.static
+          ? h("button", { title: "Put back every file this turn changed, as it was before", onclick: () => undoFiles(m) }, "Undo file changes") : null,
         r.model ? h("span", {}, r.model) : null,
         r.model_calls != null ? h("span", {}, `${r.model_calls} model call(s)`) : null,
         r.tokens_in != null ? h("span", {}, `${r.estimated ? "~" : ""}${fmt(r.tokens_in + r.tokens_out)} tokens`) : null,
@@ -740,16 +763,18 @@ function reveal(m) {
 
 function approvalCard(event, m) {
   const d = event.data;
+  const shown = d.args?.code ?? d.args?.command ?? (d.args?.content !== undefined ? `${d.args.path}\n\n${d.args.content}` : null);
   const card = h("div", { class: "approval" },
     h("h3", {}, "Approve this action?"),
     h("p", {}, "The agent wants to do something with effects outside this conversation. It is paused until you answer."),
-    h("pre", {}, `${d.tool}(${JSON.stringify(d.args, null, 1)})`),
+    h("pre", {}, shown != null ? `${d.tool}:\n${shown}` : `${d.tool}(${JSON.stringify(d.args, null, 1)})`),
     h("div", { class: "row" },
       h("button", { class: "yes", onclick: () => answer(true) }, "Approve"),
+      d.can_remember ? h("button", { onclick: () => answer(true, true), title: "Runs without asking until this conversation ends or Loopwright restarts. A turn that read a web page or someone else's file is still refused." }, "Yes for this conversation") : null,
       h("button", { onclick: () => answer(false) }, "Decline")));
-  async function answer(approved) {
-    put(card, h("p", {}, approved ? "You approved it." : "You declined it."));
-    await api.approve(d.call_id, approved);
+  async function answer(approved, remember = false) {
+    put(card, h("p", {}, !approved ? "You declined it." : remember ? `You approved ${d.tool} for the rest of this conversation.` : "You approved it."));
+    await api.approve(d.call_id, approved, remember);
     player.play();
   }
   messages.splice(messages.indexOf(m), 0, { role: "approval", node: card });
@@ -803,6 +828,32 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
   $("send").disabled = false;
   if (api.space === "main" && !recorded) loadHistory();
   return m;
+}
+
+// ------------------------------------------------------------------ files: undo a turn's changes, attach a file
+async function undoFiles(m) {
+  const files = [...new Set(m.events.filter((e) => e.kind === "file.write").map((e) => e.data.path))];
+  if (!confirm(`Put back ${files.length} file(s) as they were before this turn?\n\n${files.join("\n")}`)) return;
+  try {
+    const done = await api.undo(m.result.turn_id);
+    m.undone = true;
+    m.result.reply += `\n\n**Undone:** ${(done.files || []).map((f) => `${f.path} ${f.action}`).join("; ")}.`;
+  } catch (error) {
+    m.result.reply += `\n\n**Could not undo:** ${error.message}`;
+  }
+  m.node.replaceWith(m.node = agentNode(m));
+  drawChat();
+}
+
+async function attachFiles(list) {
+  const names = [];
+  for (const file of list) {
+    try { names.push((await api.upload(file)).path); } catch (error) { alert(`Could not attach ${file.name}: ${error.message}`); }
+  }
+  if (!names.length) return;
+  const input = $("chat-input");
+  input.value = `${input.value ? `${input.value.trimEnd()} ` : ""}(I attached ${names.join(", ")}.) `;
+  input.focus();
 }
 
 // ------------------------------------------------------------------ fork: a recorded turn, again from one round, one thing changed
@@ -1025,6 +1076,9 @@ function bindTransport() {
   });
 
   $("chat-form").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+  $("attach").hidden = api.static || api.inBrowser;
+  $("attach").addEventListener("click", () => $("attach-file").click());
+  $("attach-file").addEventListener("change", (e) => { attachFiles([...e.target.files]); e.target.value = ""; });
   $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
 }
 

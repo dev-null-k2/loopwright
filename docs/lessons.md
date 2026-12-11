@@ -582,7 +582,45 @@ loopwright ask "run `ls -la`" --steps --why --set approvals=ask
 
 Cards: [Code execution sandbox](glossary.md#code-sandbox), [Human in the loop](glossary.md#human-in-the-loop), [Least privilege and sandboxing](glossary.md#least-privilege)
 
-## 34. Scheduling a task
+## 34. A Python workbench that remembers
+
+Run code in two turns and see the second one use what the first defined, under the same controls as the shell.
+
+```bash
+loopwright ask "run python: prices = [12.5, 8.0, 30.25]"
+```
+```bash
+loopwright ask "run python: sum(prices) / len(prices)" --steps --why --set approvals=ask
+```
+
+- Watch for `human.request`: Code waits for a person, like a command. In the cockpit the card also offers Yes for this conversation: this tool stops asking until the conversation ends, and still never runs after the turn read a web page.
+- Watch for `python.run`: Open this step. `prices` was set by the turn before and is still there: one Python process per conversation, like a notebook. You get the last line's value, what was printed, and every variable now defined.
+- Watch for `guard.tool_result`: The output is fenced as untrusted, because code can print a web page. But it does not lock the turn: you approved this code, so the agent may go on to write a file or run the tests.
+
+**Takeaway.** A code interpreter turns an agent into an analyst: load once, then ask in steps. It is still a language model's code on your machine, so it gets the shell's controls: approval, the OS sandbox, no keys, a time limit.
+
+Cards: [Python workbench (code interpreter)](glossary.md#python-workbench), [Code execution sandbox](glossary.md#code-sandbox), [Human in the loop](glossary.md#human-in-the-loop)
+
+## 35. Edit a file, see the diff, undo it
+
+Have the agent change a file by exact text, read the change as a diff, and put it back.
+
+```bash
+loopwright ask "Create a file stats.py with def average(xs): return sum(xs)"
+```
+```bash
+loopwright ask "In stats.py, replace "return sum(xs)" with "return sum(xs) / len(xs)"" --steps --why --set approvals=ask
+```
+
+- Watch for `toolgate.check`: edit_file changes something outside the conversation, so it is an outside-effect tool: no change happens on the model's word alone.
+- Watch for `human.request`: You see the file and the exact text to replace before anything changes. Press Approve.
+- Watch for `file.write`: Open this step: the change as a unified diff, one line out and one line in. The old version was copied first, so Undo file changes under the reply puts it back (or `loopwright undo` in a terminal).
+
+**Takeaway.** Edit by exact text that must occur once, not by line numbers the model guessed. Show every change as a diff before and after, and keep a way back. Point it at your own code with --project.
+
+Cards: [File tools, diffs and undo](glossary.md#file-tools), [Human in the loop](glossary.md#human-in-the-loop), [Project folder and project instructions](glossary.md#project-folder)
+
+## 36. Scheduling a task
 
 Ask for something to happen every weekday, and see why saving that request needs your approval.
 
@@ -598,7 +636,7 @@ loopwright ask "Every weekday at 8am, tell me what's on my calendar" --steps --w
 
 Cards: [Scheduled and proactive agents](glossary.md#scheduled-agents), [Standing instructions and persistence](glossary.md#standing-instructions), [Human in the loop](glossary.md#human-in-the-loop)
 
-## 35. A run with nobody watching
+## 37. A run with nobody watching
 
 Fire a scheduled task that tries to send a message, and watch the harness refuse because no person is there to approve.
 
@@ -617,7 +655,7 @@ loopwright ask "/task 1" --steps --why
 
 Cards: [Scheduled and proactive agents](glossary.md#scheduled-agents), [Least privilege and sandboxing](glossary.md#least-privilege), [Tool gate](glossary.md#tool-gate)
 
-## 36. Proving it works
+## 38. Proving it works
 
 Run the eval suite and read the ablation table.
 

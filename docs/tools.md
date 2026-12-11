@@ -136,7 +136,12 @@ turn.
 | `remember`, `forget`, `recall` | write, write, read (private) | Long-term memory |
 | `create_skill` | write | Procedural memory |
 | `create_event`, `list_events`, `save_note`, `search_notes` | write / read (private) | Local calendar and notes |
-| `web_search`, `fetch_url`, `read_file` | read, untrusted | `fetch_url` refuses non-public addresses; `read_file` cannot leave the workspace folder |
+| `web_search`, `fetch_url` | read, untrusted | `fetch_url` refuses non-public addresses |
+| `read_file` | read, untrusted | A whole file or a range of lines; cannot leave the workspace folder |
+| `list_files`, `search_files` | read | Glob listing and grep-style search; on with a project folder, or switched on |
+| `write_file`, `edit_file` | external | Create or change a file; each change shows its diff and can be undone; on with a project folder, or switched on |
+| `run_python` | external | A Python workbench that keeps its variables for the conversation |
+| `run_command` | external | One shell command, in the OS sandbox where there is one |
 | `send_message` | external | Writes to a local outbox; nothing is transmitted |
 | `connect_mcp_server` | external | Starts a program, so it needs approval |
 | `delegate` | read | Up to three parallel workers with read-only tools |
@@ -175,9 +180,53 @@ per turn), anything else is recorded and ignored. JSON on stdout can say `{"deci
 `loopwright hooks` lists them, `hooks example` prints the one above, and `hooks test PreToolUse --input '{...}'`
 runs them without a turn.
 
+## Working on code
+
+Three pieces turn Loopwright into a small coding agent whose every step you can watch.
+
+**A project folder.** By default the file tools, the shell and the workbench work in a folder of the agent's own,
+`~/.loopwright/workspace`. Point them at your code instead:
+
+```bash
+loopwright serve --project ~/code/my-app      # or chat, ask, mcp ... ; or --project before the command
+# or {"project": "~/code/my-app"} in ~/.loopwright/settings.json, or LOOPWRIGHT_PROJECT=~/code/my-app
+```
+
+The project's `AGENTS.md` (or `CLAUDE.md`) goes into the prompt as its own section, so the agent knows how you
+build and test (`project.open` on the board). Your own code does not lock the turn when it is read; a repository
+you have not read yet can be marked `"project_trusted": false` (see [security.md](security.md)). A fork of a turn
+(`loopwright fork`) runs in a scratch copy of the project, never the real one.
+
+**File tools.** `list_files` and `search_files` find things; `read_file` reads a file or a range of lines;
+`write_file` creates a file and `edit_file` changes one by exact text, which must occur once (the error says which
+line came closest when it does not). Every change waits for your approval, shows its diff on the step, and is backed
+up first: **Undo file changes** under the reply, `loopwright undo` (the last turn that changed files), or
+`loopwright undo <turn>` puts the files back and removes the ones the turn created. These four tools are shown to
+the model only with a project folder, or once you switch them on on the Tools tab, because their schemas cost
+about 500 tokens on every call to the model, which a chat about your week should not pay.
+
+**The Python workbench.** `run_python` is a code interpreter that remembers: one Python process per conversation,
+so a variable set in one run is still there in the next. A run returns what was printed, the last line's value
+(a pandas table as a table), the error with its traceback, any matplotlib chart as an image on the step, and the
+variables now defined. It runs in the workspace or project folder, in the OS sandbox where there is one, with no
+API keys in its environment and 60 seconds a run (past that the process restarts and its variables are gone). The
+paperclip in the cockpit uploads a file into the workspace (into `uploads/` in a project, and never over an existing
+file), so you can ask *Analyse sales.csv by region*.
+
+```
+run python: import statistics; statistics.mean([3, 5, 10])
+Analyse sales.csv by region
+Search the code for def main
+In src/app.py, replace "return 1" with "return 2"
+```
+
+Every one of these is an outside-effect action that asks first. For code, commands and file edits the card offers
+**Yes for this conversation** (`a` in the terminal), so a run of fixes does not ask ten times. It lasts until the
+conversation ends or Loopwright restarts, and it never lets a turn act after it read a web page.
+
 ## The shell tool
 
-`run_command` runs one shell command in `~/.loopwright/workspace`. It is **on by default**, and every command is
+`run_command` runs one shell command in `~/.loopwright/workspace` (or your project folder). It is **on by default**, and every command is
 shown to you before it runs. To take it away from the model entirely, switch it off on the Tools tab, or:
 
 ```json
@@ -189,10 +238,10 @@ What stands around it ([`tools/shell.py`](../loopwright/tools/shell.py)):
 
 | Control | What it does |
 |---|---|
-| Approval | It is an outside-effect tool: every command is shown to you before it runs. Denied in a turn that read untrusted content, and in scheduled runs. If you set the Lab's *Outside effects* to `approve`, commands run without asking, so keep it on `ask` outside a throwaway machine. |
+| Approval | It is an outside-effect tool: every command is shown to you before it runs (or say yes once for the conversation). Denied in a turn that read untrusted content, and in scheduled runs. If you set the Lab's *Outside effects* to `approve`, commands run without asking, so keep it on `ask` outside a throwaway machine. |
 | OS sandbox | `sandbox-exec` on macOS, `bubblewrap` on Linux when installed: no network, writes only inside the workspace. Each candidate is tried once with a harmless command; if none works the step says `sandbox: none` in plain words. `loopwright doctor` shows which applies on your machine. |
 | Clean environment | `PATH` and locale only. No API keys or tokens reach the command. `HOME` is the workspace. |
-| Limits | 20 seconds, output capped, and the output is fenced as untrusted like a web page. |
+| Limits | 20 seconds, output capped, and the output is fenced as untrusted like a web page. Running your own approved command does not lock the rest of the turn, so a turn can run the tests and then fix a file. |
 
 There is deliberately no list of forbidden commands. A string denylist is easy to walk around, so it would only
 look like safety. On a machine with no OS sandbox, approval is the real control: read the command before you

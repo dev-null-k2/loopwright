@@ -37,7 +37,7 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("aws access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("github token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
     ("bearer token", re.compile(r"\bBearer\s+[A-Za-z0-9\-_\.=]{20,}\b")),
-    ("card number", re.compile(r"\b(?:\d[ -]?){13,16}\b")),
+    ("card number", re.compile(r"(?<![\d.])\b(?:\d[ -]?){13,16}\b(?!\.\d)")),   # and it must pass the Luhn check
     ("password", re.compile(r"\b(password|passwd|pwd)\s*(is|=|:)\s*\S+", re.I)),
 ]
 
@@ -77,8 +77,20 @@ class GuardResult:
         return [{"kind": f.kind, "label": f.label, "excerpt": f.excerpt} for f in self.findings]
 
 
+def _luhn(text: str) -> bool:
+    """The checksum every payment card number satisfies, and nine in ten other long numbers do not: a sum
+    printed by the Python workbench, a timestamp in milliseconds, an order id."""
+    digits = [int(c) for c in text if c.isdigit()]
+    total = sum(d if i % 2 == 0 else (d * 2 - 9 if d > 4 else d * 2) for i, d in enumerate(reversed(digits)))
+    return total % 10 == 0
+
+
+def _is_secret(label: str, raw: str) -> bool:
+    return label != "card number" or _luhn(raw)
+
+
 def contains_secret(text: str) -> bool:
-    return any(p.search(text) for _, p in SECRET_PATTERNS)
+    return any(_is_secret(label, m.group(0)) for label, p in SECRET_PATTERNS for m in p.finditer(text))
 
 
 def redact_secrets(text: str) -> GuardResult:
@@ -87,6 +99,8 @@ def redact_secrets(text: str) -> GuardResult:
     for label, pattern in SECRET_PATTERNS:
         def mask(match: re.Match[str], label: str = label) -> str:
             raw = match.group(0)
+            if not _is_secret(label, raw):
+                return raw
             findings.append(Finding("secret", label, raw[:4] + "..."))
             return f"[redacted {label}]"
         text = pattern.sub(mask, text)

@@ -138,10 +138,11 @@ def test_calculator_evaluates_arithmetic_and_nothing_else(ctx):
 
 def test_read_file_cannot_leave_the_workspace_and_fetch_url_refuses_private_addresses(ctx, tmp_path):
     (tmp_path / "secret.txt").write_text("outside")
-    assert "only files read_file can open" in builtin.read_file({"path": "welcome.txt"}, ctx)
+    from loopwright.tools.files import read_file
+    assert "only files read_file can open" in read_file({"path": "welcome.txt"}, ctx)
     for path in ("../secret.txt", "/etc/passwd", "a/../../secret.txt"):
         with pytest.raises(ToolError, match="outside the workspace"):
-            builtin.read_file({"path": path}, ctx)
+            read_file({"path": path}, ctx)
     for url in ("http://127.0.0.1/admin", "http://169.254.169.254/latest/meta-data/", "http://localhost:8765/api/memory", "http://10.0.0.5/"):
         with pytest.raises(ToolError, match="non-public"):
             builtin.fetch_url({"url": url}, ctx)

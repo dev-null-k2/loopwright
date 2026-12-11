@@ -603,7 +603,7 @@ export function createTools() {
           h("td", {}, h("b", { class: x.enabled ? "" : "struck" }, x.name)),
           h("td", { class: "hint" }, x.description),
           h("td", {}, effect[x.effect], x.untrusted ? h("div", { class: "hint" }, "returns untrusted content") : null, x.private ? h("div", { class: "hint" }, "reads private data") : null,
-            x.opt_in ? h("div", { class: "hint" }, "ships switched off") : x.name === "run_command" ? h("div", { class: "hint" }, "asks you before every command") : null),
+            x.opt_in ? h("div", { class: "hint" }, "ships switched off") : x.project_tool ? h("div", { class: "hint" }, "on when a project folder is set") : x.name === "run_command" ? h("div", { class: "hint" }, "asks you before every command") : null),
           h("td", { class: "hint" }, x.origin),
           h("td", {}, api.static ? null : h("button", { class: "linkish", onclick: async () => { await api.toggleTool(x.name, !x.enabled); show(); } }, x.enabled ? "Switch off" : "Switch on")))))),
 

@@ -20,6 +20,32 @@ function shot(name, alt) {
   return img;
 }
 
+// A unified diff, coloured line by line (no HTML from the file is ever interpreted).
+export function diffView(text) {
+  return h("pre", { class: "data diff" }, String(text || "(no change)").split("\n").map((line) => h("span", {
+    class: line.startsWith("@@") ? "hunk" : line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "",
+  }, `${line}\n`)));
+}
+
+// One run of the Python workbench: the code, then what a notebook cell shows.
+function pythonRun(d) {
+  const out = [h("h3", {}, "The code"), h("pre", { class: "data" }, d.code)];
+  const box = h("div", { class: "py-out" });
+  if (d.stdout) box.append(h("h3", {}, "Printed"), h("pre", { class: "data" }, d.stdout));
+  if (d.table) {
+    box.append(h("h3", {}, `The last line's value: a table (${(d.table.shape || []).join(" x ")})`),
+      h("table", { class: "hits" }, h("thead", {}, h("tr", {}, d.table.columns.map((c) => h("th", {}, c)))),
+        h("tbody", {}, d.table.rows.map((r) => h("tr", {}, r.map((v) => h("td", {}, v)))))));
+  } else if (d.result) box.append(h("h3", {}, "The last line's value"), h("pre", { class: "data" }, d.result));
+  for (const name of d.figures || []) box.append(shot(name, "A chart the code drew"));
+  if (d.stderr) box.append(h("h3", {}, "Warnings"), h("pre", { class: "data" }, d.stderr));
+  if (d.error) box.append(h("h3", {}, "The error"), h("pre", { class: "data" }, d.error));
+  if (d.variables?.length) box.append(h("h3", {}, "Defined in this conversation's workbench"),
+    h("div", { class: "py-vars" }, d.variables.map((v) => h("div", {}, `${v.name}: ${v.type} (${v.about})`))));
+  out.push(box, h("p", { class: "hint" }, `Run ${d.run} of this workbench${d.new_process ? " (a new process)" : ""}, in ${d.folder}; sandbox: ${d.sandbox}.`));
+  return out;
+}
+
 function checklist(checks) {
   return h("ul", { class: "checks" }, checks.map((c) =>
     h("li", { class: c.pass ? "" : "no" }, h("span", {}, c.check, c.note ? h("small", {}, `  ${c.note}`) : null))));
@@ -141,6 +167,10 @@ function body(event, events = [], actions = null) {
   if (event.kind === "context.build") return [h("h3", {}, `Where the ${fmt(d.total)} tokens went (budget ${fmt(d.budget)})`), ...budget(d)];
   if (event.kind === "model.call") return modelCall(d, event, events, actions);
   if (event.kind === "mcp.app") return [mcpApp(d), raw(event, d)];
+  if (event.kind === "python.run") return pythonRun(d).concat([raw(event, d)]);
+  if (event.kind === "file.write") return [h("dl", { class: "kv" }, h("dt", {}, "File"), h("dd", {}, d.path),
+    h("dt", {}, "Change"), h("dd", {}, `${d.created ? "created" : "edited"}: +${d.added} -${d.removed} lines`)),
+    h("h3", {}, "The diff"), diffView(d.diff), raw(event, d)];
   const memory = memoryBody(event, d);
   if (memory) return [...memory.filter(Boolean), raw(event, d)];
   if (event.kind === "browser.action") {

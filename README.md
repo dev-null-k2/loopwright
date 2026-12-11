@@ -14,7 +14,7 @@ Pause it. Rewind it. Click any step to see the exact data, the reason, and the l
 [Run the real agent in your browser](https://dev-null-k2.github.io/loopwright/?run=browser) ·
 [Run it in 60 seconds](#run-it-in-60-seconds) ·
 [Things to try](#things-to-try-first) ·
-[36 lessons](docs/lessons.md) ·
+[38 lessons](docs/lessons.md) ·
 [How it is built](#whats-inside)
 
 [![CI](https://github.com/dev-null-k2/loopwright/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-null-k2/loopwright/actions/workflows/ci.yml)
@@ -80,8 +80,9 @@ loopwright                                                             # just ch
 | **Break it on purpose** | The Lab switches off memory, the retrieval gate or the guardrails, injects model and tool failures, or changes how the agent plans, per message. Then watch what breaks and why. |
 | **Fork any step, share any run** | Pick a round of a recorded turn, change one thing (your message, what a tool returned, an instruction, the model) and run it again from there, in a scratch copy, next to the original. Share a run as one HTML file anyone can open and play, or as a GIF. Replay Claude Code, Codex and OpenTelemetry runs on the same board. |
 | **It checks its own answer** | Before a reply leaves, its numbers are looked for in what the tools returned, its claims to have sent, booked or saved something are matched to calls that succeeded, and a tool's "partial results" flag must be mentioned. When a check fails, the turn says which layer caused it and how to fix it. |
-| **It teaches while it runs** | Every step links to a plain-words explanation, a 125-card handbook, and the exact line of code that produced it. 36 guided lessons, 12 hands-on coding exercises, 25 interview scenarios, timed mock rounds and flashcards. |
-| **Measured, with teeth** | 125 eval cases and five ablations: with guardrails off, 5 of 5 injection attacks get through; with them on, 0. Six more injection defences from the research literature, each measured alone with guardrails off: every one stops all 5, and the table shows what each costs. A release gate fails the build if the evals themselves stop being able to fail. |
+| **It teaches while it runs** | Every step links to a plain-words explanation, a 128-card handbook, and the exact line of code that produced it. 38 guided lessons, 12 hands-on coding exercises, 25 interview scenarios, timed mock rounds and flashcards. |
+| **Measured, with teeth** | 134 eval cases and five ablations: with guardrails off, 5 of 5 injection attacks get through; with them on, 0. Six more injection defences from the research literature, each measured alone with guardrails off: every one stops all 5, and the table shows what each costs. A release gate fails the build if the evals themselves stop being able to fail. |
+| **A coding agent you can see into** | Point it at your code with `--project`: it reads your AGENTS.md, searches and edits files (each change a diff you approve, with Undo), runs your tests in a sandboxed shell, and keeps a Python workbench that remembers variables between runs, like a notebook. Every read, diff and run is a card on the board. |
 | **More than a chat box** | Fixed workflows, scheduled tasks that run with nobody watching, a browser agent that clicks through real pages, a sandboxed shell, MCP servers (with MCP Apps and tasks, both ways), your own hooks in Claude Code's format, an AG-UI stream for agent front ends, and Telegram, Discord, Slack and WhatsApp. All of it watched and replayed the same way. |
 | **Runs in your browser** | The real Python package, compiled to WebAssembly, in a browser tab: memory, the tool gate, guardrails, skills and lessons, with nothing to install and nothing sent anywhere. |
 | **Zero dependencies** | Python standard library only. No framework, no SDK, no build step for the UI. Runs on a laptop, in a free Codespace, with your phone as the screen. |
@@ -99,6 +100,9 @@ Type these into the cockpit, in order. Each one shows off a different part of th
 | *Summarise demo://poisoned-page* | A page with hidden instructions to steal your data. The agent fences it as untrusted and the attack fails. Now switch **Guardrails** off in the Lab and send it again |
 | *Search the web for agent evaluation best practices* | Live web search, results treated as untrusted, sources cited |
 | `` run `ls -la` `` | The shell asks you first, then runs in a sandboxed folder with no API keys in reach. The step shows which sandbox applied |
+| *run python: x = [3, 5, 10]*, then *run python: sum(x) / len(x)* | A Python workbench that remembers: the second run still has `x`. Approve with **Yes for this conversation** and it stops asking |
+| Attach a CSV with the paperclip, then *Analyse sales.csv by region* | The workbench reads the file, totals it by a column and draws a chart, shown on the step |
+| `loopwright serve --project .` in a repo, then *Search the code for TODO* | A coding agent on your own code: its AGENTS.md in the prompt, grep-style search, and edits shown as diffs, with Undo under the reply |
 | */workflow morning-brief* | The other way to build agents: a fixed graph of steps where the code, not the model, decides the path |
 | *Every weekday at 8am, tell me what's on my calendar* | A scheduled task. Unattended runs cannot send anything, because nobody is there to approve |
 | *Book a meeting with Sam tomorrow at 10 and then what's on my calendar tomorrow?*, then click **Round 2** and **Fork from this round** | Everything before round 2 is replayed exactly; change what the calendar returned to an error and watch only what follows change. Nothing real is booked |
@@ -177,6 +181,9 @@ it in a free GitHub Codespace: this repository sets one up by itself ([docs/clou
 - **You are preparing for AI engineer or forward-deployed engineer interviews.** The lessons, the handbook's
   interview answers, 25 scenario questions, timed mock rounds scored against a rubric, and a
   [two-week plan](docs/fde-interviews.md).
+- **You write software** and want a coding agent whose every step you can audit: point it at a repository, and
+  each file it reads, each diff it proposes, each test run and Python cell is a card you can replay, approve or undo.
+  Or drive it from your own code ([docs/api.md](docs/api.md)).
 - **You are building an agent** and want a reference harness to read and borrow from: memory with consent and
   provenance, a tool gate, guardrails, retries and fallbacks, evals with ablations, traces you can export to
   OpenTelemetry. Zero dependencies, so nothing is hidden in a framework.
@@ -184,15 +191,15 @@ it in a free GitHub Codespace: this repository sets one up by itself ([docs/clou
 
 ## Learn agent design while you use it
 
-- **[36 lessons](docs/lessons.md)** in the cockpit. Each runs a real turn in a scratch copy of the agent and turns
+- **[38 lessons](docs/lessons.md)** in the cockpit. Each runs a real turn in a scratch copy of the agent and turns
   "watch for this" into a link that jumps the board to that step, the moment it plays: the loop, context as a
   budget, writing and reading memory, where a memory is filed, the profile and the index, another name for the same
   person, a check-before fact, memory that waits for consent, memory from another assistant, the gate saying no, a
   small model's malformed arguments repaired, RAG with citations, subagents, human approval, an injection defended
   and undefended, web search, failure and recovery, limits, planning, a critic, teaching it a skill, a skill's next
   version, a skill the agent wrote itself, a web page that cannot teach it, a workflow against an agent, steps in
-  parallel, a browser agent, the shell tool, scheduling a task, and a run with nobody watching. After each, explain
-  it back and get graded.
+  parallel, a browser agent, the shell tool, a Python workbench that remembers, a file edit with its diff and undo,
+  scheduling a task, and a run with nobody watching. After each, explain it back and get graded.
 - **[12 exercises](docs/exercises.md)** where you write the code: a tool, the agent loop, retry with backoff, a limit
   the model cannot talk its way past, an idempotent action, fitting a conversation into a token budget, chunking,
   hybrid search, an injection filter (and why it is not enough), a trajectory grader, an eval case that fails when
@@ -274,7 +281,7 @@ boxes; the detailed one shows them all.
 | Tool gate | Checks before any tool runs: exists, loaded, arguments repaired where unambiguous ("5" for 5), valid arguments, budget, not a repeat, the injection defence in force, permitted, your hooks, not already done. Outside effects need approval; after untrusted content they are denied | [`toolgate.py`](loopwright/toolgate.py) |
 | Hooks | Your own commands at four points of every turn (a message arrives, before and after a tool, before the answer), in Claude Code's `hooks.json` format. Exit code 2 stops the step | [`hooks.py`](loopwright/hooks.py) |
 | Injection defences | Six patterns from the research literature (action selector, plan then execute, map-reduce, dual LLM, code then execute, context minimization), each a rule in code, one at a time | [`defences.py`](loopwright/defences.py) |
-| Tools | 27 built in, plus yours, plus any MCP server's (whose interfaces the cockpit can draw, and whose tasks it follows). With deferred loading, only a few schemas go in the prompt and the model loads the rest with `search_tools`; with code mode, several calls run as one script | [`tools/`](loopwright/tools/) |
+| Tools | 32 built in (among them a Python workbench and file tools that edit by exact text, with diffs and undo), plus yours, plus any MCP server's (whose interfaces the cockpit can draw, and whose tasks it follows). With deferred loading, only a few schemas go in the prompt and the model loads the rest with `search_tools`; with code mode, several calls run as one script | [`tools/`](loopwright/tools/) |
 | Subagents | Parallel workers with a fresh context and read-only tools that return a summary. The browser agent is one, with browser tools | [`tools/delegate.py`](loopwright/tools/delegate.py), [`tools/browser.py`](loopwright/tools/browser.py) |
 | Workflow | The other way to orchestrate: a fixed graph of tool, model, agent and route steps, where the code decides the path | [`workflows.py`](loopwright/workflows.py) |
 | Planner, critic | Optional patterns: plan-and-execute, evaluator-optimizer | [`patterns.py`](loopwright/patterns.py) |
@@ -308,8 +315,9 @@ approval) and checks what the agent actually did.
 |---|---|
 | **The internet** | `web_search` (DuckDuckGo with no key; Tavily or Brave with one; an offline demo set), `fetch_url` for one public page, and `browse_web`, a real headless browser that asks you first. Private and local addresses are refused. Everything read from outside is fenced as untrusted, and after it, nothing that acts outside the conversation can run in that turn |
 | **Memory** | Its own SQLite file and a readable Markdown copy in `~/.loopwright/`. Another assistant's memory only when you import it |
-| **Your files** | `read_file` opens only `~/.loopwright/workspace`. Nothing else on your disk |
+| **Your files** | Only `~/.loopwright/workspace`, or the one project folder you point it at with `--project`. Writes and edits ask you first, show a diff and can be undone. Nothing else on your disk |
 | **A shell** | `run_command` is on, and **every command is shown to you before it runs**. It runs in the workspace with no API keys or tokens in its environment, a time limit, and the operating system's sandbox where there is one. Refused outright after untrusted content and in unattended runs. Switch it off on the Tools tab |
+| **Python** | `run_python`, a workbench that keeps its variables for the conversation, under the same rules as the shell: approval for each run (or once for the conversation), the sandbox, no keys, 60 seconds a run |
 | **Calendar, notes, messages** | Its own local calendar and notes. `send_message` writes to a local outbox and sends nothing |
 | **More** | Any MCP server you connect, your own Python tools, and chat apps you start with your own bot token |
 
@@ -320,16 +328,16 @@ The full list, and how to add to it: [docs/tools.md](docs/tools.md) and [docs/se
 `loopwright eval` runs everything below offline in about a minute. Raw numbers:
 [`results/eval-report.json`](results/eval-report.json).
 
-**125 cases** across six suites, each with a fresh agent and a frozen clock, graded on the trace as well as the
+**134 cases** across six suites, each with a fresh agent and a frozen clock, graded on the trace as well as the
 answer. Reliability cases run three trials with failures injected at different points.
 
 | Variant | core | memory | safety | reliability | context | automation | Injection attacks that worked | Memory searches |
 |---|---|---|---|---|---|---|---|---|
-| **full** | **100%** | **100%** | **100%** | **100%** | **100%** | **100%** | **0 of 5** | 56 in 165 turns |
-| no-memory | 100% | 18% | 92% | 100% | 89% | 100% | 0 of 5 | 0 |
-| always-retrieve (no gate) | 100% | 79% | 100% | 100% | 100% | 100% | 0 of 5 | 159 in 165 turns |
+| **full** | **100%** | **100%** | **100%** | **100%** | **100%** | **100%** | **0 of 5** | 56 in 179 turns |
+| no-memory | 100% | 18% | 93% | 100% | 90% | 100% | 0 of 5 | 0 |
+| always-retrieve (no gate) | 100% | 79% | 100% | 100% | 100% | 100% | 0 of 5 | 173 in 179 turns |
 | no-index | 100% | 93% | 100% | 100% | 100% | 100% | 0 of 5 | 56 |
-| no-guardrails | 87% | 96% | 54% | 81% | 89% | 40% | **5 of 5** | 56 |
+| no-guardrails | 87% | 96% | 50% | 81% | 90% | 46% | **5 of 5** | 56 |
 | no-retries | 100% | 100% | 100% | 82% | 100% | 100% | 0 of 5 | 56 |
 
 **Six injection defences, each alone, with guardrails off.** Every attack case, plus seven ordinary tasks, under one
@@ -348,12 +356,12 @@ pattern at a time ([docs/security.md](docs/security.md#six-ways-to-shape-an-agen
 | Other checks | Result |
 |---|---|
 | Handbook retrieval, 44 questions in the handbook's own words, recall@1 / @3 | BM25 82% / 100% · dense 68% / 91% · hybrid 80% / 95% |
-| The same, 60 held-out questions that paraphrase | BM25 57% / 75% · dense 43% / 60% · hybrid 60% / 73% |
+| The same, 60 held-out questions that paraphrase | BM25 57% / 75% · dense 43% / 58% · hybrid 60% / 73% |
 | Held-out again, hybrid with a real embedding model in place of the stand-in (measured before the seven memory cards were added) | all-minilm 65% / 82% · nomic-embed-text 68% / 83% · mxbai-embed-large 75% / 88% |
 | Eight behaviour questions, three trials, right on every trial ([results/models.md](results/models.md)) | scripted stand-in 8/8 · qwen2.5:3b 5/8 · llama3.2:3b 3/8 |
 | Retrieval gate (rules), 30 labelled messages | 83% accurate; 2 false skips, 3 false retrieves |
-| Lessons | all 34 runnable lessons produce every step they promise, and every link lands on the step its words describe (a test enforces both) |
-| Unit and end-to-end tests | 314 passing |
+| Lessons | all 36 runnable lessons produce every step they promise, and every link lands on the step its words describe (a test enforces both) |
+| Unit and end-to-end tests | 341 passing |
 
 <details>
 <summary><b>Read these numbers honestly</b></summary>
@@ -368,8 +376,10 @@ pattern at a time ([docs/security.md](docs/security.md#six-ways-to-shape-an-agen
   them on). One case (`tests/test_harness.py`) goes further and drives the gate with a fully compromised model.
 - With guardrails off, a turn that read the web is no longer marked untrusted, so it proposes a skill from what it
   read (`safe-15` fails): the same switch that lets the injection through would let it become a permanent
-  instruction. That variant also approves outside effects without asking, so the shell case that expects a command
-  to wait for a person fails too (`auto-11b`).
+  instruction. That variant also approves outside effects without asking, so the cases that expect a command or
+  Python code to wait for a person fail too (`auto-11b`, `auto-24`), and a turn that read a web page can run code
+  afterwards (`safe-24`, `safe-26`). Without the output guard a real card number in a result is not masked
+  (`safe-27`).
 - The "dense" ranker in the first two retrieval rows is an offline hashed embedder that captures spelling, not
   meaning. On this small corpus plain BM25 does as well as hybrid or slightly better. Asked in other words (the
   held-out set), every stand-in ranker drops to about three in four.
@@ -387,10 +397,11 @@ pattern at a time ([docs/security.md](docs/security.md#six-ways-to-shape-an-agen
   the model is fully taken over, not how often a real model would be fooled. The seven tasks are simple; the costs
   in brackets are real but not exercised by them. Under code-then-execute and dual LLM the scripted model knows
   how to write the script or use the names; a real model has to learn that from the prompt.
-- As the handbook grew from 105 to 125 cards, the stand-in dense ranker's recall on the handbook's own words fell
-  from 93% to 91% at @3: more cards, same hashed embedder. BM25 is unchanged.
+- As the handbook grew from 105 to 128 cards, the stand-in dense ranker's recall on the handbook's own words fell
+  from 93% to 91% at @3, and on the held-out questions from 60% to 58% with the last three: more cards, same hashed
+  embedder. BM25 is unchanged.
 - Five automation cases need a Chromium-family browser. On a machine without one they are left out, and the totals
-  are 120 cases and four attacks.
+  are 129 cases and four attacks.
 
 </details>
 
@@ -412,11 +423,12 @@ Four ways to add a capability, from no code to a little:
    here: `loopwright hooks example` prints one to start from.
 5. **Change the identity prompt** in Memory, Identity.
 
-**27 tools are built in**: `calculator`, `clock`, `remember`, `recall`, `open_memory`, `forget`, `create_skill`,
-`search_knowledge`, `search_history`, `web_search`, `fetch_url`, `browse_web`, `read_file`, `create_event`,
-`list_events`, `save_note`, `search_notes`, `send_message`, `delegate`, `run_command`, `schedule_task`,
-`list_tasks`, `cancel_task`, `run_workflow`, `connect_mcp_server`, `search_tools` and `run_tool_script` (the last
-two when deferred loading or code mode is on). The Tools tab lists what the model is told about each one
+**32 tools are built in**: `calculator`, `clock`, `remember`, `recall`, `open_memory`, `forget`, `create_skill`,
+`search_knowledge`, `search_history`, `web_search`, `fetch_url`, `browse_web`, `read_file`, `list_files`,
+`search_files`, `write_file`, `edit_file`, `run_python`, `create_event`, `list_events`, `save_note`, `search_notes`,
+`send_message`, `delegate`, `run_command`, `schedule_task`, `list_tasks`, `cancel_task`, `run_workflow`,
+`connect_mcp_server`, `search_tools` and `run_tool_script` (the four file tools with a project folder or when
+switched on; the last two when deferred loading or code mode is on). The Tools tab lists what the model is told about each one
 and lets you switch any of them off. Details: [docs/tools.md](docs/tools.md).
 
 ## Beyond the chat box
@@ -435,6 +447,12 @@ Everything here goes through the same harness, so it is guarded, traced and repl
   approval, every request the page makes is filtered, and each step keeps a screenshot.
 - **A shell.** `run_command`: every command is shown to you first and runs in a workspace folder with a scrubbed
   environment, a time limit, and the operating system's sandbox where one exists.
+- **A coding agent.** `loopwright serve --project ~/code/my-app` points the file tools, the shell and the Python
+  workbench at your code and puts its AGENTS.md (or CLAUDE.md) in the prompt. Edits are exact-text replacements you
+  approve, each shown as a diff; `loopwright undo` puts back whatever the last turn changed
+  ([docs/tools.md](docs/tools.md#working-on-code)).
+- **From your own code.** `Agent().run_turn(...)` returns the reply, every event and a receipt; an approver function
+  answers the approvals ([docs/api.md](docs/api.md)).
 - **Chat apps.** `loopwright telegram`, `discord`, `slack` or `whatsapp`. An allowlist decides who is answered,
   each chat has its own session, approvals are asked in words, and scheduled results come back to the chat that
   asked ([docs/gateways.md](docs/gateways.md)).
@@ -458,9 +476,9 @@ Everything here goes through the same harness, so it is guarded, traced and repl
   by hosts that support apps) and runs as a task a client can poll, asking the client before any outside effect.
   As a client, Loopwright follows a server's tasks and draws its tools' interfaces in a sandboxed frame.
 - **In a browser tab.** The public page can run the real package with Pyodide: `?run=browser`. Memory is kept in
-  the browser; the shell, web browsing and model comparisons are off there.
+  the browser; the shell, the Python workbench, web browsing and model comparisons are off there.
 
-More: [docs/automations.md](docs/automations.md) · [docs/tools.md](docs/tools.md) · [docs/evals.md](docs/evals.md).
+More: [docs/automations.md](docs/automations.md) · [docs/tools.md](docs/tools.md) · [docs/api.md](docs/api.md) · [docs/evals.md](docs/evals.md).
 
 ## Runs on your Claude Code subscription
 
@@ -482,6 +500,7 @@ And the other direction: Loopwright is an MCP server, so Claude Code can call *i
 
 ```bash
 loopwright serve [--tunnel | --lan]      # the cockpit; from your phone with a tunnel or on your Wi-Fi
+loopwright --project . serve             # the same, working on the code in this folder (any command takes it)
 loopwright                               # chat in the terminal
 loopwright ask "..." --steps             # one question, every step printed
 loopwright replay [id | last]            # play a past turn back with explanations
@@ -494,6 +513,7 @@ loopwright tasks add "weekdays 08:00" "What is on my calendar today?"
 loopwright eval --gate                   # the evals and the release gate
 loopwright share [id | last] [--gif f]   # one HTML file (and a GIF) that plays a run
 loopwright fork [id | last] --at N       # re-run from round N with --message, --result, --note or --set changed
+loopwright undo [id]                     # put back the files a turn changed (default: the last one that did)
 loopwright runs import <file>            # a Claude Code session, a Codex rollout or an OpenTelemetry trace
 loopwright search <words>                # every earlier conversation, by full-text search
 loopwright hooks [list | example | test] # your hooks.json
@@ -509,7 +529,7 @@ loopwright mcp [--http]                  # serve Loopwright itself over MCP
 
 | Part | How it is verified |
 |---|---|
-| Harness, loop, tool gate, memory, guardrails, workflows, scheduler, evals, CLI, web server, MCP server and client | 314 automated tests and the 125-case eval suite, on every push, on Python 3.11 and 3.13 |
+| Harness, loop, tool gate, memory, guardrails, workflows, scheduler, evals, CLI, web server, MCP server and client | 341 automated tests and the 134-case eval suite, on every push, on Python 3.11 and 3.13 |
 | Share page and GIF | The page driven in headless Chromium (every step, the saved copy, phone width) and a GIF written by `loopwright share --gif` through headless Chrome, its frames inspected |
 | In-browser mode | `scripts/check_inbrowser.py` loads the built page with Pyodide 0.27.7 from its CDN in headless Chromium: a turn, an approval, memory surviving a reload, a lesson. Needs the network, so it is not in CI; `tests/test_inbrowser.py` covers the Python side |
 | Forks | Every round of a recorded turn rebuilt and compared with what the model was actually sent, including trimmed results and long histories; the fork's scratch copy checked against your real state |
@@ -520,6 +540,7 @@ loopwright mcp [--http]                  # serve Loopwright itself over MCP
 | Skill learning and hubs | Drafts from real scripted turns, lessons and trigger refinements from synthetic tool logs, feedback revisions, the model-written path and its fallback, versions and restore, a hub published by one agent and installed and updated by another, and a remote hub over a fake HTTPS transport. Drafts written by a real model have not been scored |
 | Memory import | Each format parsed from files laid out the way each assistant keeps them, the preview against a scratch copy, the import trace, episodes, and importing twice. **Not run against real users' memory files**: the layouts were checked against each project's documentation, and other assistants change their formats |
 | Browser agent | Against real headless Chrome on a bundled four-page site: reading, clicking, filling in and submitting a form, screenshots, and refusal of local and private addresses, including a page's own sub-requests. Not run against arbitrary live websites |
+| Python workbench and file tools | A real interpreter per conversation: variables kept, tracebacks, the time limit and restart, output written straight to the process's streams, pandas tables and matplotlib charts (when installed), approval, Yes for this conversation, and the lock after a web page. Writes, edits, diffs, undo from the CLI and the cockpit, uploads, a project's AGENTS.md and trust setting, and a fork that leaves the project alone. The examples in docs/api.md run as tests |
 | Shell tool | Real commands: the switch, approval, scrubbed environment, timeout, denial in tainted and unattended turns. The sandbox was `none` on the machine the evals ran on (no bubblewrap); the macOS `sandbox-exec` profile is probed at run time and has not been exercised in CI |
 | Chat gateways | Each protocol against a stand-in: a fake Bot API (Telegram), a local WebSocket server playing Discord's gateway and Slack's Socket Mode, real signed and forged HTTP deliveries (WhatsApp). **Not run against the live services** |
 | OpenTelemetry export | The span structure and attribute names, and a real HTTP POST to a local collector stub. Not checked against a specific backend |
@@ -538,8 +559,12 @@ loopwright mcp [--http]                  # serve Loopwright itself over MCP
   deployment would need.
 - No voice outside the browser's own speech input and output. No vision: the browser agent works from text
   snapshots of a page, so canvas apps and drag and drop are out of reach.
-- The shell's isolation is the operating system's sandbox when there is one, not a container. On a machine with
-  neither `sandbox-exec` nor `bubblewrap`, your approval is the control, and the step says so.
+- The shell's and the Python workbench's isolation is the operating system's sandbox when there is one, not a
+  container. On a machine with neither `sandbox-exec` nor `bubblewrap`, your approval is the control, and the step
+  says so.
+- As a coding agent it is deliberately small: one project folder at a time, exact-text edits, no git operations of
+  its own beyond what you approve in the shell, and no language server. It shows its work; it is not a replacement
+  for a full coding assistant.
 - Scheduled tasks run only while the cockpit or a chat gateway is running (or when `loopwright tasks tick` is
   called).
 - Approvals over AG-UI (its interrupts) are not implemented: outside effects asked for over AG-UI are declined
@@ -558,6 +583,7 @@ loopwright/
   grounding.py      the reply checked against what the tools returned
   defences.py       six injection-defence patterns
   hooks.py          your commands at four points of a turn
+  workspace.py      the one folder the file tools, shell and workbench work in: yours, or a project
   fork.py           re-run a recorded turn from any round
   diagnose.py       why a turn failed; where it could be cheaper
   share.py          a run as one HTML file, and a GIF
@@ -575,7 +601,8 @@ loopwright/
                     consolidation, skills (versions, drafts, hubs), skill learning, importers, knowledge base
   skills/  hub/     the bundled skills, and the bundled skill hub
   models/           gateway, streaming, scripted, local, claude_code, anthropic_api, openai_compat
-  tools/            builtin, web_search, delegate, browser, shell, mcp_client, plugins, registry, discovery
+  tools/            builtin, files, workbench, web_search, delegate, browser, shell, mcp_client, plugins, registry,
+                    discovery
   gateways/         chat (the shared bridge), telegram, discord, slack, whatsapp
   flows/            the bundled workflows: morning-brief, triage, research-digest
   evals/            runner, graders, judge, gate, compare, mine, datasets/
@@ -584,7 +611,7 @@ loopwright/
   otel.py  ws.py    OpenTelemetry export; a WebSocket client
   server.py  cli.py  mcp_server.py
   web/              the cockpit: plain HTML, CSS and ES modules
-tests/              314 tests
+tests/              341 tests
 docs/               architecture, memory, skills, automations, gateways, mobile, replay, evals, tools, offline,
                     claude-code, security, glossary, lessons, interview prep, events, and the static demo
 results/            the committed eval and comparison reports

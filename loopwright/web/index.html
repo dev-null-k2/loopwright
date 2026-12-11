@@ -75,6 +75,9 @@
           <div id="suggest" class="suggest"></div>
           <form id="chat-form" class="composer">
             <textarea id="chat-input" rows="2" placeholder="Ask anything, then watch how it is answered" aria-label="Message"></textarea>
+            <button type="button" id="attach" class="ghost icon attach" title="Attach a file: it goes into the workspace, where the agent's tools and the Python workbench can open it" aria-label="Attach a file">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg></button>
+            <input type="file" id="attach-file" multiple hidden>
             <button type="button" id="mic" class="ghost icon mic" hidden title="Speak your message" aria-label="Speak your message" aria-pressed="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
             <button type="submit" id="send">Send</button>

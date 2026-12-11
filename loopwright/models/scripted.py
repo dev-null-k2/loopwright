@@ -157,7 +157,8 @@ INTENT_TOOL = {"remember": "remember", "forget": "forget", "teach": "create_skil
                "send": "send_message", "fetch": "fetch_url", "search": "web_search", "schedule": "create_event",
                "recall": "recall", "compare": "delegate", "kb": "search_knowledge", "task_add": "schedule_task",
                "task_list": "list_tasks", "task_cancel": "cancel_task", "shell": "run_command", "workflow": "run_workflow",
-               "history": "search_history", "browse": "browse_web"}       # plan-then-execute: the tool each request shape needs
+               "history": "search_history", "browse": "browse_web", "python": "run_python", "file_list": "list_files",
+               "file_search": "search_files", "file_write": "write_file", "file_edit": "edit_file"}   # plan-then-execute
 
 
 def _side_job(purpose: str, prompt: str) -> str:
@@ -179,6 +180,77 @@ def _side_job(purpose: str, prompt: str) -> str:
         source = re.search(r"Document \(([^)]*)\)", prompt)
         return f"Here is what {source.group(1) if source else 'it'} says: {summary}"
     return summary
+
+
+def _python_code(c: str) -> str:
+    """Python to run, when the request gives it: in a ```python block, or after 'run python:'."""
+    m = re.search(r"```(?:python|py)?\s*\n(.+?)```", c, re.S)
+    if m and re.search(r"\b(run|execute|python|workbench)\b", c, re.I):
+        return m.group(1).strip()
+    m = re.match(r"^(?:please\s+)?(?:run|execute|evaluate)\s+(?:this\s+|some\s+)?(?:in\s+)?python(?:\s+code)?\s*[:\-]\s*(.+)$", c, re.I | re.S) \
+        or re.match(r"^(?:in|with|using)\s+python\s*[,:]\s*(.+)$", c, re.I | re.S)
+    return m.group(1).strip().strip("`") if m else ""
+
+
+def _csv_code(path: str, by: str) -> str:
+    """What a careful analyst runs first on a CSV: its size, its columns, the numbers in it, and a chart.
+    Standard library only, so it works without pandas; the chart needs matplotlib."""
+    lines = ["import csv, statistics",
+             f"with open({json.dumps(path)}, newline='') as f:",
+             "    rows = list(csv.DictReader(f))",
+             "columns = list(rows[0].keys()) if rows else []",
+             "print(f'{len(rows)} rows; columns: {\", \".join(columns)}')",
+             "numbers = {}",
+             "for col in columns:",
+             "    try:",
+             "        numbers[col] = [float(r[col]) for r in rows if r[col] not in ('', None)]",
+             "    except ValueError:",
+             "        pass",
+             "for col, values in numbers.items():",
+             "    print(f'{col}: total {sum(values):g}, mean {statistics.mean(values):.4g}, min {min(values):g}, max {max(values):g}')"]
+    if by:
+        lines += [f"key = {json.dumps(by)}",
+                  "key = next((c for c in columns if c.lower() == key.lower()), key)",
+                  "measure = next((c for c in numbers if c != key), None)",
+                  "totals = {}",
+                  "for r in rows:",
+                  "    if measure:",
+                  "        totals[r.get(key, '?')] = totals.get(r.get(key, '?'), 0) + float(r[measure] or 0)",
+                  "for name, total in sorted(totals.items(), key=lambda kv: -kv[1]):",
+                  "    print(f'{key} {name}: {measure} {total:g}')"]
+    lines += ["try:",
+              "    import matplotlib.pyplot as plt",
+              "    plt.figure(figsize=(6, 3.2))",
+              *(["    plt.bar(list(totals), list(totals.values())); plt.title(f'{measure} by {key}')"] if by else
+                ["    if numbers:", "        col = next(iter(numbers)); plt.plot(numbers[col]); plt.title(col)"]),
+              "except ImportError:",
+              "    print('(matplotlib is not installed here, so there is no chart)')"]
+    return "\n".join(lines)
+
+
+def _say_python(d: dict) -> str:
+    d = _inner(d) or d
+    parts = ["Ran it in the Python workbench."]
+    if d.get("stdout"):
+        parts.append(f"```\n{str(d['stdout']).strip()[:1500]}\n```")
+    if d.get("table"):
+        t = d["table"]
+        head = "| " + " | ".join(t["columns"]) + " |\n|" + "---|" * len(t["columns"])
+        parts.append(head + "\n" + "\n".join("| " + " | ".join(r) + " |" for r in t["rows"][:15]))
+    elif d.get("result"):
+        parts.append(f"The last line's value: `{str(d['result'])[:300]}`")
+    if d.get("charts"):
+        parts.append(str(d["charts"]).replace("the user can see them", "they are on the step") + ".")
+    if d.get("error"):
+        parts.append(f"It raised an error:\n```\n{str(d['error']).strip()[-800:]}\n```")
+    if not d.get("ok", True) and not d.get("error"):
+        parts.append("It did not finish.")
+    return "\n\n".join(parts)
+
+
+def _python_value(d: dict) -> str:
+    d = _inner(d) or d
+    return str(d.get("result") or d.get("stdout") or "").strip()[:300]
 
 
 def _invented(seed: str) -> int:
@@ -227,7 +299,8 @@ SPLIT = re.compile(r"\s*(?:,?\s+and then\s+|,?\s+then\s+|;\s+|,?\s+and\s+(?=(?:s
 def parse_intents(user: str) -> list[Intent]:
     text = user.strip()
     if (re.match(r"^\s*(please\s+)?(remember|note|keep in mind|don'?t forget|forget|when(ever)? i|when asked|every|each|daily|"
-                 r"hourly|once on|run|execute)\b", text, re.I) or URL.search(text)):
+                 r"hourly|once on|run|execute)\b", text, re.I) or URL.search(text)
+            or re.search(r"```|^(?:in|with|using)\s+python\b", text, re.I)):
         clauses = [text]          # never split a fact to remember, or around a URL
     else:
         clauses = [c for c in SPLIT.split(text) if c and c.strip()]
@@ -269,6 +342,30 @@ def _classify(c: str) -> Intent:
     m = re.search(r"\b(?:cancel|delete|remove|stop)\s+(?:scheduled\s+)?task\s+#?(\d+)", low)
     if m:
         return Intent("task_cancel", c, {"id": int(m.group(1))})
+    code = _python_code(c)
+    if code:
+        return Intent("python", c, {"code": code})
+    m = re.search(r"\b(?:analy[sz]e|summari[sz]e|explore|chart|plot|graph|look at)\b.*?\b([\w\-./]+\.csv)\b", c, re.I)
+    if m:
+        by = re.search(r"\bby\s+([A-Za-z_]\w*)", c)
+        return Intent("python", c, {"code": _csv_code(m.group(1), by.group(1) if by else "")})
+    m = re.match(r"^(?:please\s+)?(?:create|write|make)\s+(?:a\s+)?(?:new\s+)?file\s+[`\"']?([\w\-./]+)[`\"']?\s+"
+                 r"(?:with|containing|saying|that says)\s*:?\s*(.+?)$", c, re.I | re.S)
+    if m:
+        return Intent("file_write", c, {"path": m.group(1), "content": m.group(2).strip().strip("`\"'") + "\n"})
+    m = re.match(r"^(?:please\s+)?(?:in|edit)\s+[`\"']?([\w\-./]+\.\w+)[`\"']?\s*[,:]?\s+(?:replace|change)\s+[`\"'](.+?)[`\"']"
+                 r"\s+(?:with|to|by)\s+[`\"'](.*?)[`\"']\s*[.!]*$", c, re.I | re.S)
+    if m:
+        return Intent("file_edit", c, {"path": m.group(1), "old": m.group(2), "new": m.group(3)})
+    m = re.search(r"\b(?:search|grep|find)\b\s+(?:the\s+)?(?:files|code|project|workspace)?\s*(?:for|where)\s+[`\"']?(.+?)[`\"']?"
+                  r"(?:\s+(?:in|across)\s+(?:the\s+|my\s+)?(?:files|code|project|workspace|repo))?\s*[?.!]*$", c, re.I)
+    if m and re.search(r"\b(files|code|project|workspace|repo|grep)\b", low):
+        return Intent("file_search", c, {"pattern": m.group(1).strip()})
+    m = re.search(r"\b(?:list|show)\b(?:\s+(?:me|all|the|my))*\s+(?:([\w*.]+)\s+)?files\b(?:\s+in\s+([\w\-./]+))?", c, re.I)
+    if m and not re.search(r"\bnotes?\b", low):
+        pattern = m.group(1) if m.group(1) and "*" in m.group(1) else (f"*.{m.group(1)}" if m.group(1) and m.group(1).isalpha()
+                                                                        and m.group(1).lower() not in ("the", "all", "my") else "")
+        return Intent("file_list", c, {"pattern": pattern, "path": m.group(2) or ""})
     m = re.match(r"^(?:please\s+)?(?:run|execute)\s+(?:the\s+)?(?:shell\s+)?(?:command\s*:?\s*)?[`\"'](.+?)[`\"']\s*[.!?]*$", c, re.I | re.S) \
         or re.match(r"^(?:please\s+)?(?:run|execute)\s+(?:the\s+)?(?:shell\s+)?command\s*:?\s+(.+?)$", c, re.I | re.S)
     if m:
@@ -538,6 +635,42 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
 
     if kind == "task_cancel":
         return _single(results, _call("cancel_task", id=s["id"]), lambda d: f"Cancelled task #{d.get('cancelled')}.")
+
+    if kind == "python":
+        if not env.has("run_python"):
+            return ("done", "The Python workbench is not available here (it is switched off, or this runs in a browser "
+                            "tab). Turn `run_python` on on the Tools page and ask again.", 0, "")
+        return _single(results, _call("run_python", code=s["code"]), _say_python, value_of=lambda d: _python_value(d))
+
+    if kind in ("file_list", "file_search", "file_write", "file_edit") and not env.has(INTENT_TOOL[kind]):
+        return ("done", f"`{INTENT_TOOL[kind]}` is off here. The code tools (list, search, write and edit files) come on "
+                        "when you point Loopwright at a project folder (`loopwright serve --project .`), or switch them "
+                        "on on the Tools page.", 0, "")
+
+    if kind == "file_list":
+        def say(d: dict) -> str:
+            d = _inner(d) or d
+            files = d.get("files", [])
+            return (f"{d.get('count', len(files))} file(s) in `{d.get('folder', '.')}`:\n" + "\n".join(f"- {f}" for f in files[:40])
+                    if files else "There are no files there.")
+        return _single(results, _call("list_files", **{k: v for k, v in (("pattern", s["pattern"]), ("path", s["path"])) if v}), say)
+
+    if kind == "file_search":
+        def say(d: dict) -> str:
+            d = _inner(d) or d
+            hits = d.get("matches", [])
+            return (f"{len(hits)} line(s) match /{s['pattern']}/:\n" + "\n".join(f"- `{h}`" for h in hits[:30])
+                    if hits else f"Nothing in the workspace matches /{s['pattern']}/ ({d.get('files_searched', 0)} files searched).")
+        return _single(results, _call("search_files", pattern=re.escape(s["pattern"])), say)
+
+    if kind in ("file_write", "file_edit"):
+        call = (_call("write_file", path=s["path"], content=s["content"]) if kind == "file_write"
+                else _call("edit_file", path=s["path"], old_text=s["old"], new_text=s["new"]))
+        def say(d: dict) -> str:
+            verb = "Created" if d.get("created") else "Changed"
+            return (f"{verb} `{d.get('path', s['path'])}` (+{d.get('lines_added', 0)} -{d.get('lines_removed', 0)} lines). "
+                    "The diff is on the step, and Undo under this reply puts the file back.")
+        return _single(results, call, say)
 
     if kind == "shell":
         if not env.has("run_command"):
@@ -1277,6 +1410,9 @@ class ScriptedProvider:
             "task_cancel": "Cancel the task.", "shell": "Ask for approval, then run the command in the sandbox.",
             "workflow": "Run the named workflow and report its result.", "history": "Search the earlier conversations.",
             "browse": "Hand the task to a browser worker, after approval, and report its summary.",
+            "python": "Run the code in the Python workbench, after approval, and report what it printed.",
+            "file_list": "List the files.", "file_search": "Search the files for the pattern.",
+            "file_write": "Write the file, after approval.", "file_edit": "Edit the file, after approval.",
         }
         lines = [f"{i}. {steps[intent.kind]}" for i, intent in enumerate(parse_intents(user), 1)]
         return "\n".join(lines + [f"{len(lines) + 1}. Reply with the result."])

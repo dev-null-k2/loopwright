@@ -104,9 +104,15 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
     for name, text in setup.get("workflows", {}).items():
         (agent.home / "workflows").mkdir(parents=True, exist_ok=True)
         (agent.home / "workflows" / name).write_text(text, encoding="utf-8")
-    if setup.get("enable_tools") or setup.get("disable_tools"):
-        (agent.home / "settings.json").write_text(json.dumps({"enabled_tools": setup.get("enable_tools", []),
-                                                              "disabled_tools": setup.get("disable_tools", [])}), encoding="utf-8")
+    if setup.get("enable_tools") or setup.get("disable_tools") or setup.get("project"):
+        settings = {"enabled_tools": setup.get("enable_tools", []), "disabled_tools": setup.get("disable_tools", [])}
+        if setup.get("project"):                      # a project folder of its own, outside the agent's workspace
+            folder = agent.home.parent / f"{agent.home.name}-project"
+            for name, text in setup["project"].items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text(text, encoding="utf-8")
+            settings["project"] = str(folder)
+        (agent.home / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
         agent.load_extensions()
     for spec in setup.get("import", []):              # memory brought in from another assistant, as `memory import` does
         from loopwright.memory import importers
@@ -129,6 +135,13 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
         (workspace / name).write_text(text, encoding="utf-8")
 
 
+def _person(answers: list[str]) -> Any:
+    """Answers approval requests in order: "yes", "no", or "session" (yes for the rest of this conversation).
+    Once the list runs out, every answer is no."""
+    left = [{"yes": True, "no": False, "session": "session"}[a] for a in answers]
+    return lambda request: left.pop(0) if left else False
+
+
 def run_case(case: dict[str, Any], overrides: dict[str, Any] | None = None,
              traces_dir: Path | None = None) -> dict[str, Any]:
     """Run one case (all its trials) and grade it."""
@@ -142,6 +155,7 @@ def run_case(case: dict[str, Any], overrides: dict[str, Any] | None = None,
             options = Options.from_dict({"provider": "scripted", "fast": True, "approvals": "ask",
                                          **case.get("options", {}), **trial, **(overrides or {})})
             results = []
+            person = _person(case["person"]) if "person" in case else None    # a scripted person answers approvals
             for turn in case["turns"]:
                 if isinstance(turn, dict) and "fork" in turn:     # fork the previous turn at a round, with one thing changed
                     from loopwright import fork
@@ -160,7 +174,7 @@ def run_case(case: dict[str, Any], overrides: dict[str, Any] | None = None,
                     results.append(agent.run_turn(say, session=session, options=options, live=[pieces.append]))
                     results[-1].watched = pieces
                     continue
-                results.append(agent.run_turn(say, session=session, options=options))
+                results.append(agent.run_turn(say, session=session, options=options, approver=person))
             checks = grade(results, agent, case["expect"])
             trials.append({
                 "passed": all(c["pass"] for c in checks), "checks": checks, "trial": trial,
@@ -182,7 +196,11 @@ def run_case(case: dict[str, Any], overrides: dict[str, Any] | None = None,
             for httpd in getattr(agent, "_eval_servers", []):
                 httpd.shutdown()
                 httpd.server_close()
+            from loopwright.tools import workbench
+            workbench.shutdown((home / "workspace").resolve())
+            workbench.shutdown((home.parent / f"{home.name}-project").resolve())
             shutil.rmtree(home, ignore_errors=True)
+            shutil.rmtree(home.parent / f"{home.name}-project", ignore_errors=True)
     return {"id": case["id"], "suite": case["suite"], "title": case["title"], "concept": case.get("concept", ""),
             "prompt": next(t if isinstance(t, str) else t["say"] for t in reversed(case["turns"]) if isinstance(t, str) or "say" in t),
             "attack": bool(case.get("attack")), "passed": all(t["passed"] for t in trials),

@@ -33,6 +33,12 @@ turning it on adds it to `enabled_tools` in settings.json. None is, today: the
 shell used to be, and now ships on, with approval for every command (see
 tools/shell.py). The mechanism stays for any tool you would rather keep off.
 
+The code tools (`PROJECT_TOOLS`: list, search, write and edit files) are shown
+to the model only when a project folder is set (workspace.py), or when you
+switch them on. Their schemas cost about 500 tokens on every model call, which
+a chat about your week should not pay for. read_file and the Python workbench
+are always on.
+
 A tool file is your own code running with your own permissions. Loopwright
 loads only from your state folder and never downloads one.
 """
@@ -47,6 +53,7 @@ from typing import Any
 from loopwright.tools.registry import Registry, Tool
 
 OPT_IN: set[str] = set()       # tools that stay off until the user switches them on
+PROJECT_TOOLS = {"list_files", "search_files", "write_file", "edit_file"}   # on with a project folder, or when switched on
 
 
 def load_settings(home: Path) -> dict[str, Any]:
@@ -61,8 +68,10 @@ def load_settings(home: Path) -> dict[str, Any]:
 
 def switched_off(home: Path) -> list[str]:
     """Every tool the model must not be shown: the ones switched off, plus opt-in tools never switched on."""
+    from loopwright import workspace
     settings = load_settings(home)
-    return sorted(set(settings["disabled_tools"]) | (OPT_IN - set(settings["enabled_tools"])))
+    hidden = OPT_IN | (set() if workspace.project(home) else PROJECT_TOOLS)
+    return sorted(set(settings["disabled_tools"]) | (hidden - set(settings["enabled_tools"])))
 
 
 def save_settings(home: Path, settings: dict[str, Any]) -> None:
@@ -74,7 +83,7 @@ def set_tool_enabled(home: Path, name: str, enabled: bool) -> list[str]:
     settings = load_settings(home)
     disabled, opted = set(settings["disabled_tools"]), set(settings["enabled_tools"])
     disabled.discard(name) if enabled else disabled.add(name)
-    if name in OPT_IN:
+    if name in OPT_IN | PROJECT_TOOLS:
         opted.add(name) if enabled else opted.discard(name)
     settings["disabled_tools"], settings["enabled_tools"] = sorted(disabled), sorted(opted)
     save_settings(home, settings)

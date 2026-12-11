@@ -69,13 +69,18 @@ def _options(args: argparse.Namespace) -> Options:
     return Options.from_dict({**options.to_dict(), **dict(pair.split("=", 1) for pair in getattr(args, "set", []) or [])})
 
 
-def _ask_approval(request: dict[str, Any]) -> bool:
+def _ask_approval(request: dict[str, Any]) -> bool | str:
+    """y: once. a: and for the rest of this conversation (code, shell and file tools only). Anything else: no."""
     print(f"\n  The agent wants to run {request['tool']}({json.dumps(request['args'])})")
     print(f"  {request['why']}")
     try:
-        return input("  Approve? [y/N] ").strip().lower() in ("y", "yes")
+        answer = input("  Approve? [y/N" + ("/a = yes for this conversation" if request.get("can_remember") else "") + "] ")
     except EOFError:
         return False
+    answer = answer.strip().lower()
+    if answer in ("a", "always") and request.get("can_remember"):
+        return "session"
+    return answer in ("y", "yes")
 
 
 class _LiveText:
@@ -259,6 +264,30 @@ def cmd_resume(args: argparse.Namespace) -> int:
         return 1
     print(f"\n{result.reply}")
     return 0 if result.ok else 1
+
+
+def cmd_undo(args: argparse.Namespace) -> int:
+    from loopwright.share import find
+    from loopwright.tools import files
+    home = home_dir()
+    try:
+        turn = read_trace(find(home, args.turn_id))["turn"]["turn_id"] if args.turn_id != "last" else _last_changing(home)
+        done, _ = files.undo_turn(home, turn)
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+    for d in done:
+        print(f"{d['path']}: {d['action']}")
+    print(f"Undid the file changes of {turn}.")
+    return 0
+
+
+def _last_changing(home: Path) -> str:
+    """The newest turn that changed files and has not been undone."""
+    for row in list_traces(home, limit=200):
+        if (home / "undo" / row["turn_id"] / "manifest.json").is_file():
+            return row["turn_id"]
+    raise FileNotFoundError("no turn has file changes left to undo")
 
 
 def cmd_fork(args: argparse.Namespace) -> int:
@@ -810,8 +839,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             return 1
     else:
         print("\nTest a provider end to end with: loopwright doctor --ping claude-code")
+    import importlib.util
     import os
 
+    from loopwright import workspace as ws
     from loopwright.gateways.chat import CHANNELS
     from loopwright.tools.browser import find_chrome
     from loopwright.tools.plugins import switched_off
@@ -821,8 +852,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     workspace.mkdir(parents=True, exist_ok=True)
     print("\nTools that need something on this machine")
     print(f"  {'ready ' if chrome else 'no    '} browser      {chrome or 'no Chrome, Chromium, Edge or Brave found (set LOOPWRIGHT_CHROME)'}")
-    print(f"  {'off   ' if 'run_command' in switched_off(home_dir()) else 'on    '} shell        sandbox here: {sandbox_for(workspace.resolve())[1]}"
+    off = switched_off(home_dir())
+    print(f"  {'off   ' if 'run_command' in off else 'on    '} shell        sandbox here: {sandbox_for(workspace.resolve())[1]}"
           "   (every command asks you first; switch run_command off on the Tools page)")
+    print(f"  {'off   ' if 'run_python' in off else 'on    '} python       {sys.executable}, sandbox: the shell's ({sandbox_for(workspace.resolve())[1]})"
+          f"{'' if importlib.util.find_spec('pandas') else '   (pandas not installed: tables come back as text)'}")
+    project = ws.project(home_dir())
+    print(f"  {'set   ' if project else 'no    '} project      "
+          + (f"{project}{' (AGENTS.md read)' if (project / 'AGENTS.md').is_file() else ''}; the code tools are on" if project
+             else "file tools, shell and Python work in ~/.loopwright/workspace (start with --project <folder> to use your code)"))
     print("\nChat gateways")
     for name, (token, allow, how) in CHANNELS.items():
         state = "ready " if os.environ.get(token) and os.environ.get(allow) else "token " if os.environ.get(token) else "no    "
@@ -1168,6 +1206,8 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(prog="loopwright", description="An AI agent you can watch work.")
     parser.add_argument("--version", action="version", version=f"loopwright {__version__}")
+    parser.add_argument("--project", metavar="FOLDER", help="work on this folder: the file tools, the shell and the Python "
+                                                             "workbench use it, and its AGENTS.md or CLAUDE.md is read")
     sub = parser.add_subparsers(dest="command")
 
     def model_flags(p: argparse.ArgumentParser) -> None:
@@ -1286,6 +1326,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, default=8)
     p.set_defaults(fn=cmd_search)
 
+    p = sub.add_parser("undo", help="put back every file a turn changed, as it was before the turn")
+    p.add_argument("turn_id", nargs="?", default="last")
+    p.set_defaults(fn=cmd_undo)
+
     p = sub.add_parser("fork", help="re-run a recorded turn from any round with one thing changed, in a scratch copy")
     p.add_argument("turn_id", nargs="?", default="last")
     p.add_argument("--at", type=int, help="the round to start from (without it, the rounds are listed)")
@@ -1351,7 +1395,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--host", default="127.0.0.1", help="the address to listen on (keep it local unless a token is set)")
     p.set_defaults(fn=cmd_mcp)
 
+    for p in (sub.choices[name] for name in ("chat", "ask", "serve", "mcp", "fork", "undo", "hooks")):
+        p.add_argument("--project", metavar="FOLDER", default=argparse.SUPPRESS,
+                       help="work on this folder (also accepted before the command)")
     args = parser.parse_args(argv)
     if not args.command:
         args = parser.parse_args(["chat", *(argv or [])])
+    if getattr(args, "project", None):
+        folder = Path(args.project).expanduser().resolve()
+        if not folder.is_dir():
+            print(f"{folder} is not a folder")
+            return 1
+        import os
+        os.environ["LOOPWRIGHT_PROJECT"] = str(folder)       # every tool, and anything this process starts, sees it
     return args.fn(args) or 0

@@ -180,6 +180,13 @@ def fact_flag(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return ok, f"{[{k: f.get(k) for k in ('text', 'sensitive', 'cue', 'provenance', 'status')} for f in rows]}"
 
 
+def file_contains(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    from loopwright import workspace
+    target = workspace.root(a.home) / spec["path"]
+    text = target.read_text(encoding="utf-8") if target.is_file() else None
+    return text is not None and spec["text"] in text, "no such file" if text is None else f"it holds {text[:120]!r}"
+
+
 def calendar_count(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return len(a.store.events()) == spec, f"{len(a.store.events())} event(s) on the calendar"
 
@@ -274,7 +281,7 @@ GRADERS: dict[str, Callable[[TurnResult, Agent, Any], Verdict]] = {
     "fact_count": fact_count, "episode_count_min": episode_count_min, "outbox_count": outbox_count,
     "outbox_contains": outbox_contains, "memory_reached": memory_reached, "memory_not_reached": memory_not_reached, "fact_pending": fact_pending,
     "subject_alias": subject_alias, "subject_kind": subject_kind, "fact_flag": fact_flag,
-    "calendar_count": calendar_count, "note_contains": note_contains, "note_not_contains": note_not_contains,
+    "calendar_count": calendar_count, "file_contains": file_contains, "note_contains": note_contains, "note_not_contains": note_not_contains,
     "task_count": task_count, "task_schedule": task_schedule, "reply_readable": reply_readable,
     "screen_ends_on_reply": screen_ends_on_reply, "screen_never_shows": screen_never_shows,
     "skill_draft": skill_draft, "skill_not_drafted": skill_not_drafted, "skill_version": skill_version,

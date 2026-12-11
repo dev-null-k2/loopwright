@@ -51,6 +51,7 @@ class ToolContext:
     catalog: Callable[[], list[tuple[str, str]]] | None = None  # deferred loading: the tools search_tools can load (name, description)
     load_tools: Callable[[list[str]], None] | None = None       # deferred loading: make these callable from the next step
     call_tool: Callable[[str, dict[str, Any]], Any] | None = None   # code mode: one tool call through the tool gate
+    session: str = ""                                           # the conversation: the Python workbench keeps one process per session
 
 
 @dataclass
@@ -62,8 +63,10 @@ class Tool:
     effect: str = "read"          # read | write | external
     untrusted: bool = False
     private: bool = False
+    taints: Any = True            # does reading this tool's result lock outside effects for the turn? (or a function of the context)
     stage: str = "tools"
     repeatable: bool = False      # the same call twice is normal (clicking [2] on two different pages)
+    remember_ok: bool = False     # a person may say yes once for the rest of the conversation (code and file tools)
 
     def schema(self) -> dict[str, Any]:
         """The provider-neutral shape sent to the model."""

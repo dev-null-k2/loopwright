@@ -75,6 +75,7 @@ class Candidate:
     provenance: str = "stated"      # stated | inferred
     alias: str = ""                 # for kind == "alias": the other name
     name: str = ""                  # how the subject is written ("AK", not "Ak"), for a new subject
+    subject_kind: str = ""          # person | project | topic, when the source says so (an imported people/ file)
 
 
 _WRAPPER = re.compile(r"^\s*(?:please\s+)?(?:remember|note|keep in mind|don'?t forget)(?:\s+that)?[:,]?\s+(.+)$", re.I | re.S)
@@ -101,7 +102,7 @@ _USER_RULES: list[tuple[re.Pattern[str], str, str]] = [
     (re.compile(r"\bi(?: just)? (?:live in|moved to|am based in|'m based in)\s+([^.,;!?\n]+?)(?=\s+and\s+(?:i|my|we)\b|[.,;!?\n]|$)", re.I), "User lives in {0}", "location"),
     (re.compile(r"\bi(?:'m| am) (?:preparing|studying|interviewing|getting ready) for\s+([^.,;!?\n]+?)(?=\s+and\s+(?:i|my|we)\b|[.,;!?\n]|$)", re.I), "User is preparing for {0}", ""),
     (re.compile(r"\bmy (favou?rite [\w ]{2,24}|manager|role|timezone|time zone|editor|team) is\s+([^.,;!?\n]+)", re.I), "User's {0} is {1}", "{0}"),
-    (re.compile(r"\bi (prefer|like|love|enjoy|hate|dislike|don'?t like|can'?t stand|always|never)\s+([^.;!?\n]+)", re.I), "User {0}s {1}", ""),
+    (re.compile(r"\bi (prefer|like|love|enjoy|hate|dislike|don'?t like|can'?t stand|always|never)\s+((?:[^.;!?\n]|\.(?=\d))+)", re.I), "User {0}s {1}", ""),
 ]
 
 
@@ -168,16 +169,42 @@ def extract_by_rules(user_messages: list[str]) -> list[Candidate]:
             found = True
         if wrapped and not found:
             project = subj.project_of(text)
-            subject = project[0] if project else _guess_subject(text)
-            if subject == "user":                    # "my door code hint is..." -> "User's door code hint is..."
+            first_person = re.match(r"^(?:i|i'm|i've|my)\b", text, re.I)      # "I have a dog named Max": about the user, not Max
+            subject = project[0] if project else "user" if first_person else _guess_subject(text)
+            if subject == "user" or first_person:    # "my door code hint is..." -> "User's door code hint is..."
                 text = re.sub(r"^my\b", "User's", text, flags=re.I)
                 text = re.sub(r"^i('m| am)\b", "User is", text, flags=re.I)
-                text = re.sub(r"^i\b", "User", text, flags=re.I)
+                text = re.sub(r"^i\s+(.+)$", lambda m: "User " + third_person(m.group(1)), text, flags=re.I | re.S)
             out.append(Candidate(text[0].upper() + text[1:], subject, "", provenance=provenance))
     unique: dict[tuple[str, str, str], Candidate] = {}
     for c in out:                                        # the same fact said twice in a batch is one candidate
         unique.setdefault((c.kind, c.subject, c.text.lower()), c)
     return list(unique.values())
+
+
+_MODALS = {"can", "could", "will", "would", "should", "must", "might", "may", "shall", "was", "did", "used"}
+_IRREGULAR = {"have": "has", "do": "does", "go": "goes", "am": "is", "don't": "doesn't", "can't": "can't", "won't": "won't",
+              "haven't": "hasn't", "'ve": "has"}
+
+
+def third_person(rest: str) -> str:
+    """The verb after "I", as it reads after "User": "work as a nurse" -> "works as a nurse",
+    "currently study law" -> "currently studies law". Modals and past tenses stay as they are."""
+    words = rest.split(" ")
+    i = 1 if len(words) > 1 and words[0].lower().endswith("ly") else 0      # one adverb first: "currently", "usually"
+    word, low = words[i], words[i].lower()
+    if low in _IRREGULAR:
+        new = _IRREGULAR[low]
+    elif low in _MODALS or low.endswith(("ed", "s")) or not low.isalpha():
+        new = word
+    elif re.search(r"(sh|ch|x|z|o)$", low):
+        new = word + "es"
+    elif re.search(r"[^aeiou]y$", low):
+        new = word[:-1] + "ies"
+    else:
+        new = word + "s"
+    words[i] = new
+    return " ".join(words)
 
 
 _NOT_NAMES = {"i", "the", "user", "please", "what", "when", "can", "could", "my", "our", "this", "that", "they", "then",
@@ -235,20 +262,25 @@ def resolve(store: Store, candidate: Candidate, source: str = "") -> dict[str, A
     subject_id, subject_kind, subject_name, fact_kind = subj.route(store, text, candidate.subject)
     if candidate.name and not store.subject(subject_id) and subject_id == subj.slug(candidate.name):
         subject_name = candidate.name                       # keep "AK" as written
-        if all(w[:1].isupper() for w in candidate.name.split()):
+        if candidate.subject_kind:
+            subject_kind = candidate.subject_kind
+        elif all(w[:1].isupper() for w in candidate.name.split()):
             subject_kind = "person"                         # "Al Kim" is a person, though two words
     store.ensure_subject(subject_id, subject_kind, subject_name)
     sensitive, cue = subj.sensitivity(text), subj.cue_for(text)
     filed = {"subject": subject_id, "subject_kind": subject_kind, "subject_name": subject_name, "kind": fact_kind,
              "provenance": candidate.provenance, "sensitive": sensitive, "cue": cue}
     hold = ""
+    imported = source.startswith("import:")
+    picked_up = "brought over from another assistant" if imported else "picked up from the conversation"
     if candidate.provenance == "inferred":
-        hold = "not said plainly (you were not sure, or it was read between the lines), so it waits for your OK"
+        hold = ("marked as inferred where it came from, so it waits for your OK" if imported else
+                "not said plainly (you were not sure, or it was read between the lines), so it waits for your OK")
     elif not explicit and subject_kind == "person" and (subj.FAMILY.search(text) or sensitive):
-        hold = (f"a private matter about {subject_name} ({sensitive or 'family'}), picked up from the conversation "
+        hold = (f"a private matter about {subject_name} ({sensitive or 'family'}), {picked_up} "
                 "rather than asked for, so it is kept only if you say yes")
     elif not explicit and sensitive:
-        hold = f"sensitive ({sensitive}) and picked up from the conversation, not asked for, so it waits for your OK"
+        hold = f"sensitive ({sensitive}) and {picked_up}, not asked for, so it waits for your OK"
     vec = embed(text)
     same_subject = store.facts_about(subject_id, include_pending=True)
     for fact in same_subject:                                   # already known?

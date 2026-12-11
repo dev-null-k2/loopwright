@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS subjects (
 CREATE TABLE IF NOT EXISTS fact_uses (
     fact_id INTEGER NOT NULL, turn_id TEXT NOT NULL, how TEXT NOT NULL, created REAL NOT NULL,
     PRIMARY KEY (fact_id, turn_id, how));
+CREATE TABLE IF NOT EXISTS skill_uses (
+    skill TEXT NOT NULL, turn_id TEXT NOT NULL, ok INTEGER NOT NULL, rating TEXT DEFAULT '', created REAL NOT NULL,
+    PRIMARY KEY (skill, turn_id));
 """
 
 # Columns added to `facts` after the first release. Old state files gain them on open, with defaults
@@ -322,6 +325,33 @@ class Store:
             self._run("DELETE FROM subjects WHERE id=?", (subject_id,))
         return len(ids)
 
+    # ------------------------------------------------ how each skill does when it is used
+    def log_skill_use(self, skill: str, turn_id: str, ok: bool) -> None:
+        self._run("INSERT OR REPLACE INTO skill_uses (skill, turn_id, ok, rating, created) VALUES (?,?,?,"
+                  "COALESCE((SELECT rating FROM skill_uses WHERE skill=? AND turn_id=?), ''),?)",
+                  (skill, turn_id, int(ok), skill, turn_id, time.time()))
+
+    def rate_skill_uses(self, turn_id: str, rating: str) -> list[str]:
+        """Your Good or Bad on a reply counts for every skill that turn used."""
+        rows = self._rows("SELECT skill FROM skill_uses WHERE turn_id=?", (turn_id,))
+        self._run("UPDATE skill_uses SET rating=? WHERE turn_id=?", ("up" if rating == "up" else "down", turn_id))
+        return [r["skill"] for r in rows]
+
+    def skill_stats(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for r in self._rows("SELECT * FROM skill_uses ORDER BY created"):
+            row = out.setdefault(r["skill"], {"uses": 0, "ok": 0, "failed": 0, "good": 0, "bad": 0, "last": 0.0, "last_turn": ""})
+            row["uses"] += 1
+            row["ok" if r["ok"] else "failed"] += 1
+            if r["rating"] == "up":
+                row["good"] += 1
+            elif r["rating"] == "down":
+                row["bad"] += 1
+            row["last"], row["last_turn"] = r["created"], r["turn_id"]
+        for row in out.values():
+            row["needs_a_look"] = row["bad"] + row["failed"] >= 2 and (row["bad"] + row["failed"]) * 2 >= row["uses"]
+        return out
+
     # ------------------------------------------------ which turn used which fact
     def log_uses(self, fact_ids: list[int], turn_id: str, how: str) -> None:
         now = time.time()
@@ -472,7 +502,7 @@ class Store:
         """Wipe everything. Only ever called on an explicit user request."""
         with self._lock:
             for table in ("messages", "sessions", "facts", "episodes", "events_cal", "notes",
-                          "outbox", "tool_log", "checkpoints", "tasks", "deliveries", "subjects", "fact_uses"):
+                          "outbox", "tool_log", "checkpoints", "tasks", "deliveries", "subjects", "fact_uses", "skill_uses"):
                 self._db.execute(f"DELETE FROM {table}")
             self._db.commit()
 

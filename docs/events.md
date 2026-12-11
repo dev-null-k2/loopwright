@@ -39,6 +39,7 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `memory.files` | Semantic memory | [Memory as files](glossary.md#memory-files) |
 | `memory.forget` | Semantic memory | [Forgetting](glossary.md#forgetting) |
 | `memory.gate` | Retrieval gate | [Retrieval gate](glossary.md#retrieval-gate) |
+| `memory.import` | Consolidation | [Importing memory from other assistants](glossary.md#memory-import) |
 | `memory.index` | Memory index | [Memory index](glossary.md#memory-index) |
 | `memory.open` | Semantic memory | [Subjects and aliases](glossary.md#memory-subjects) |
 | `memory.profile` | Profile and preferences | [Profile and preferences](glossary.md#profile-preferences) |
@@ -59,6 +60,8 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `schedule.create` | Scheduler | [Standing instructions and persistence](glossary.md#standing-instructions) |
 | `schedule.fire` | Scheduler | [Scheduled and proactive agents](glossary.md#scheduled-agents) |
 | `shell.run` | Tools | [Code execution sandbox](glossary.md#code-sandbox) |
+| `skill.propose` | Skills (procedural) | [Self-improving skills](glossary.md#self-improving-skills) |
+| `skill.refine` | Skills (procedural) | [Self-improving skills](glossary.md#self-improving-skills) |
 | `skills.create` | Skills (procedural) | [Skills (procedural memory)](glossary.md#procedural-memory) |
 | `skills.match` | Skills (procedural) | [Skills (procedural memory)](glossary.md#procedural-memory) |
 | `subagent.return` | Subagents | [Subagents](glossary.md#subagents) |

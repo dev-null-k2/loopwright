@@ -161,7 +161,7 @@ def project_of(text: str) -> tuple[str, str] | None:
 def route(store: Store, text: str, subject: str) -> tuple[str, str, str, str]:
     """Decide where a fact is filed: (subject id, subject kind, display name, fact kind)."""
     subject = (subject or "user").lower()
-    if subject in ("user", "preferences") and PREFERENCE.search(text):
+    if subject == "preferences" or (subject == "user" and PREFERENCE.search(text)):
         return "preferences", "preferences", "Preferences", "preference"
     found = find(store, subject) if subject not in ("user", "preferences") else None
     if found:

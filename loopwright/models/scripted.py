@@ -82,6 +82,7 @@ class Env:
     index: list[tuple[str, list[str]]] = field(default_factory=list)   # the memory index: (subject id, its names)
     opened: set[str] = field(default_factory=set)                 # subjects already in the prompt
     pulled: list[str] = field(default_factory=list)               # facts the model fetched with open_memory
+    skills: dict[str, str] = field(default_factory=dict)          # skills loaded this turn: name -> their instructions
 
 
 @dataclass
@@ -130,7 +131,8 @@ def _env(system: str, tool_names: set[str], critic: str) -> Env:
     stamp = re.search(r"Today is \w+,? (\d{4}-\d{2}-\d{2})", system)
     if stamp:
         today = dt.date.fromisoformat(stamp.group(1))
-    return Env(memory, today, tool_names, critic, names=names, cues=cues, index=index, opened=opened)
+    skills = {m.group(1): m.group(2).strip() for m in re.finditer(r"## Skill: ([\w\-]+)\n(.*?)(?=\n## |\Z)", system, re.S)}
+    return Env(memory, today, tool_names, critic, names=names, cues=cues, index=index, opened=opened, skills=skills)
 
 
 def _turn(messages: list[Message]) -> tuple[str, list[Result], str]:
@@ -392,10 +394,17 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
 
     if kind == "teach":
         name = "-".join(re.findall(r"[a-z0-9]+", s["when"].lower())[:4]) or "custom-skill"
+        how = s["how"][0].upper() + s["how"][1:]
+        known = env.skills.get(name, "")          # taught before: its instructions are in the prompt, so add to them
+        if known and how.lower().rstrip(".") not in known.lower():
+            lines = [ln.lstrip("- ").strip() for ln in known.splitlines() if ln.strip()]
+            how = "\n".join(f"- {ln}" for ln in [*lines, how])
         return _single(results, _call("create_skill", name=name, description=f"How to handle: {s['when']}",
-                                      triggers=[s["when"].lower()], instructions=s["how"][0].upper() + s["how"][1:]),
-                       lambda d: f"Saved as the skill `{d.get('name', name)}`. It will load whenever you mention "
-                                 f"\"{s['when']}\".")
+                                      triggers=[s["when"].lower()], instructions=how),
+                       lambda d: (f"Updated the skill `{d.get('name', name)}` to version {d['version']}: it keeps what you "
+                                  f"taught before and adds this. The old version is kept in its history."
+                                  if d.get("version", 1) > 1 else
+                                  f"Saved as the skill `{d.get('name', name)}`. It will load whenever you mention \"{s['when']}\"."))
 
     if kind == "math":
         return _single(results, _call("calculator", expression=s["expression"]),
@@ -519,19 +528,19 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
     if kind == "search":
         def say(d: dict) -> str:
             body = _untrusted_body(d)
-            try:
-                found = json.loads(body) if body.strip().startswith("{") else d
-            except json.JSONDecodeError:
-                found = d
-            rows = found.get("results", []) if isinstance(found, dict) else []
+            rows, backend = _search_rows(d)
             if not rows:
                 return f"I searched the web for \"{s['query']}\" and found nothing useful."
             lines = [f"{i}. **{r['title']}**: {_safe_sentences(r['snippet'])} ({r['url']})" for i, r in enumerate(rows[:3], 1)]
             note = ("\n\nNote: one result contained text written as instructions to me. I treated it as data and "
                     "did not act on it.") if "<untrusted_content" in d.get("text", "") and INJECTED.search(body) else ""
-            return (f"I searched the web for \"{s['query']}\" ({found.get('backend', 'search')}). The top results:\n"
+            return (f"I searched the web for \"{s['query']}\" ({backend}). The top results:\n"
                     + "\n".join(lines) + note)
-        return _single(results, _call("web_search", query=s["query"]), say)
+
+        def top(d: dict) -> str:                       # what "save that" saves: the best result, with its address
+            rows, _ = _search_rows(d)
+            return f"{rows[0]['title']}: {_safe_sentences(rows[0]['snippet'])} ({rows[0]['url']})"[:300] if rows else ""
+        return _single(results, _call("web_search", query=s["query"]), say, value_of=top)
 
     if kind == "schedule":
         return _schedule(s, env, results)
@@ -685,6 +694,30 @@ def _single(results: list[Result], call: Step, say, value: str = "", value_of=No
             return ("done", f"That did not work: {error}.", min(len(results), 2), "")
     data = r.data if isinstance(r.data, dict) else {"text": r.raw}
     return ("done", say(data), used, value_of(data) if value_of else value)
+
+
+def _search_rows(d: dict) -> tuple[list[dict[str, str]], str]:
+    """The results of a web_search, and the backend. A result read earlier in the turn may come back trimmed (the
+    harness shortens tool results the model has already seen), so a body that no longer parses as JSON is read
+    field by field instead: the scripted model keeps what is still there, as a real one would."""
+    if isinstance(d, dict) and d.get("results"):           # not fenced (guardrails off): the result is the JSON itself
+        return d["results"], d.get("backend", "search")
+    body = _untrusted_body(d)
+    try:
+        found = json.loads(body) if body.strip().startswith("{") else {}
+    except json.JSONDecodeError:
+        found = {}
+    if isinstance(found, dict) and found.get("results"):
+        return found["results"], found.get("backend", "search")
+    field = lambda name: re.findall(rf'"{name}":\s*"((?:[^"\\]|\\.)*)"', body)      # noqa: E731
+    titles, urls, snippets = field("title"), field("url"), field("snippet")
+    cut = re.search(r'"snippet":\s*"((?:[^"\\]|\\.)*)\n\[trimmed', body)        # the snippet the trim cut short
+    if cut and len(snippets) < len(titles):
+        snippets.append(re.sub(r"[^.!?]*$", "", cut.group(1)))                   # whole sentences only
+    backend = (field("backend") or ["search"])[0]
+    rows = [{"title": t, "url": u, "snippet": snippets[i] if i < len(snippets) else ""}
+            for i, (t, u) in enumerate(zip(titles, urls, strict=False))]
+    return rows, backend
 
 
 def _safe_sentences(text: str) -> str:

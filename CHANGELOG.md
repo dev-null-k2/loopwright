@@ -2,8 +2,49 @@
 
 ## 0.12.0
 
-Memory filed the way a person keeps notes, a cockpit that fits every screen, three ways to read a run, and
-practice that remembers how you did.
+Memory filed the way a person keeps notes, skills the agent writes and improves with you in charge, memory you
+can bring from other assistants, a cockpit that fits every screen, three ways to read a run, and practice that
+remembers how you did.
+
+**Skills that get better**
+- **The agent writes skills from what it did.** After a turn that finished a job with two or more different tools,
+  it writes the procedure up as a skill (the steps in order, each tool with its parameters and last arguments, and
+  trigger words from the request), by one model call with a real model and by rules from the trace offline. New
+  event `skill.propose`.
+- **And improves the ones it used.** A step that failed before a different call fixed it becomes a "watch out"
+  line; the same steps without the skill loading propose new trigger words; a reply you mark Bad, with a note,
+  becomes a revision of the skill that turn used. New event `skill.refine`. Lessons before your answer collect in
+  one draft.
+- **Drafts, not changes.** Everything the agent writes waits in `skills/_drafts/`, is never loaded into a prompt,
+  and is approved, edited or discarded in Memory, Skills, with a revision shown line by line against the current
+  version. A turn that read untrusted content never proposes a skill, and says why. A person declining an action is
+  never a lesson. Lab switch *Learn skills from turns*.
+- **Versions.** A changed skill keeps the text it replaces as `history/v<N>.md`; teaching a skill again makes the
+  next version. History shows every version with the difference, and any one can be brought back.
+- **How each skill is doing.** Every use is logged with whether the turn's checks passed and your Good or Bad; a
+  skill where half the uses went badly is marked *needs a look*.
+- **Skill hubs.** A hub is an `index.json` beside one `SKILL.md` per skill. One ships with Loopwright (six skills);
+  add yours by https address or folder. Reading a hub skill installs nothing: it is shown and scanned first, an
+  index cannot point outside itself, and an installed skill remembers its hub and version so an update shows its
+  difference. Publishing writes one of your skills into a hub folder and its index; a skill with a credential in
+  it is refused.
+- `loopwright skills list | show | drafts | approve | discard | history | restore | rm | hub [add|remove|install] |
+  publish | export | install`. [docs/skills.md](docs/skills.md).
+
+**Memory from other assistants**
+- **Import from Claude Code, Codex, Hermes Agent and OpenClaw**, found in their usual places, from a folder of
+  Markdown notes (one file per subject, Loopwright's own readable copy included), or from ChatGPT's saved memories
+  pasted in. Lines written about you ("The user lives in Lisbon", "Timezone: Europe/Lisbon") are read as facts
+  about you, headings and file types say where they go, and OpenClaw's daily notes become dated episodes.
+- **The same checks as any memory.** Every line goes through the same decision as the background memory pass:
+  guesses and private family facts wait for your OK, card numbers are refused, other names are recognised, and
+  importing twice adds nothing.
+- **Preview first.** The real decisions run against a scratch copy of the database, so the table is exactly what
+  will happen. The import is then recorded like a turn (new event `memory.import`), replays on the board, and every
+  fact links back to its file and line.
+- Memory, Import in the cockpit; `loopwright memory import [path] --from <source> | --detect [--yes]`.
+- **Fixed on the way**: "I work as a nurse" was filed as "User work as a nurse", and "I have a dog named Max" under
+  a person called Max. A first-person sentence is now about the user, and its verb agrees.
 
 **Memory**
 - **Filed by subject.** A profile (who you are) and preferences (how you want it to work) go into every prompt.
@@ -63,14 +104,20 @@ practice that remembers how you did.
 - **Timed mock rounds** on any interview question, under the five headings, scored by a model or by you; every
   round is kept as a scorecard.
 - **Judge this turn**: a model grades any reply against a fixed rubric, after showing the tokens and the cost.
-- Seven new lessons (32 in all): where a memory is filed, the always-on part, the index, another name, a
-  check-before fact, memory that waits for consent, and a small model's arguments repaired. Seven new handbook
-  cards (102). The memory interview answer covers the new design.
+- Eleven new lessons (36 in all): where a memory is filed, the always-on part, the index, another name, a
+  check-before fact, memory that waits for consent, a small model's arguments repaired, memory from another
+  assistant, a skill's next version, a skill the agent wrote itself, and a web page that cannot teach it. Ten new
+  handbook cards (105). The memory interview answer covers the new design.
+- Text everywhere (README, docs, eval titles) names lessons by title, never by number, and a test now checks all
+  of it.
 
 **Harness**
 - **The tool gate repairs unambiguous arguments**: `"5"` where a number is expected becomes `5`, with a
   `toolgate.coerce` step saying so; an ambiguous value is still refused. A Lab switch, *Sloppy tool arguments*,
   makes the scripted model send numbers as text to show it.
+- **Fixed**: after "search the web for X, and save that as a note", the scripted model saved the words "save that
+  as a note" and said it found nothing, because it re-read a search result the harness had already trimmed. It now
+  saves the top result with its address.
 - **Fixed**: the endless-loop workshop test could race the CPU limit against the wall clock.
 - **Fixed**: some lesson links landed on an earlier step of the same kind (the critic's first review rather than
   its last, the wrong workflow step). A watch line can now name part of the step's title, or ask for the first or

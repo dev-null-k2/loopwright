@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import { workflowGraph } from "./inspector.js";
 import { createWorkshop } from "./workshop.js";
 import { createDeck, mockRound } from "./coach.js";
+import { importTab, resetImport, skillsTab } from "./skillsview.js";
 import { h, put, fmt, pct, pillarVar } from "./util.js";
 
 const spaceNote = () => (api.space === "classroom" && !api.static ? h("p", { class: "classroom", style: "margin-bottom:14px;border-radius:6px" }, "You are looking at the classroom: the scratch copy of the agent that lessons run in. Leave it from the cockpit to see your own.") : null);
@@ -368,27 +369,12 @@ function download(name, text) {
 export function createMemory(actions = {}) {
   const root = document.getElementById("memory-body");
   const when = (t) => new Date(t * 1000).toLocaleString();
-  let tab = "subjects", open = null, note = "", sql = "SELECT subject, text, provenance, status, sensitive, cue FROM facts ORDER BY id DESC LIMIT 50", queryResult = null, fetched = null, exported = null;
-  const TABS = [["subjects", "Subjects"], ["index", "Index"], ["facts", "All facts"], ["episodes", "Episodes"], ["skills", "Skills"], ["identity", "Identity"],
-                ["pending", "Consolidation"], ["data", "Data"], ["world", "Calendar, notes, outbox"]];
+  let tab = "subjects", open = null, note = "", sql = "SELECT subject, text, provenance, status, sensitive, cue FROM facts ORDER BY id DESC LIMIT 50", queryResult = null;
+  const TABS = [["subjects", "Subjects"], ["index", "Index"], ["facts", "All facts"], ["episodes", "Episodes"], ["skills", "Skills"], ["import", "Import"],
+                ["identity", "Identity"], ["pending", "Consolidation"], ["data", "Data"], ["world", "Calendar, notes, outbox"]];
   const table = (rows, empty) => (rows.length ? h("table", { class: "grid" }, h("tbody", {}, rows)) : h("p", { class: "note" }, empty));
   const say = (text) => { note = text; show(); };
-
-  function skillEditor(s) {
-    const name = h("input", { value: s.name, placeholder: "name, e.g. standup-update", disabled: !!s.name }), desc = h("input", { value: s.description, placeholder: "one line: when to use it" });
-    const trig = h("input", { value: (s.triggers || []).join(", "), placeholder: "trigger words, comma separated" });
-    const body = h("textarea", { rows: s.name ? 7 : 4, placeholder: "the steps, as you would brief a colleague" }, s.body || "");
-    const msg = h("span", { class: "hint" });
-    return h("div", { class: "editor" },
-      h("div", { class: "row" }, h("h3", {}, s.name || "New skill"), s.name ? h("span", { class: "badge" }, s.yours ? "yours" : "built in") : null),
-      s.name ? null : name, desc, trig, body,
-      h("div", { class: "row" },
-        api.static ? null : h("button", { class: "primary", onclick: async () => {
-          const r = await api.saveSkill({ name: name.value, description: desc.value, triggers: trig.value.split(",").map((x) => x.trim()).filter(Boolean), body: body.value }).catch((e) => ({ error: e.message }));
-          if (r.error) msg.textContent = "A skill needs a name, a description and instructions."; else show();
-        } }, s.name && !s.yours ? "Save as my version" : "Save"),
-        s.yours && !api.static ? h("button", { onclick: async () => { await api.deleteSkill(s.name); show(); } }, "Delete") : null, msg));
-  }
+  const ctx = { show: () => show(), say, replayRun: actions.replayRun, tryPrompt: actions.tryPrompt };
 
   // ---------------------------------------------------------------- facts waiting for a yes
   function review(m) {
@@ -500,30 +486,6 @@ export function createMemory(actions = {}) {
           h("tbody", {}, r.rows.map((row) => h("tr", {}, row.map((v) => h("td", { class: typeof v === "number" ? "n" : "" }, v == null ? h("span", { class: "hint" }, "null") : String(v))))))))]];
   }
 
-  // ---------------------------------------------------------------- skills, to and from other agents
-  function skillsTransfer() {
-    if (api.static) return null;
-    const to = h("input", { value: "~/.claude/skills", "aria-label": "Folder to export to" });
-    const url = h("input", { placeholder: "https://github.com/<someone>/<repo>/blob/main/<skill>/SKILL.md", "aria-label": "Address of a SKILL.md" });
-    return h("div", { class: "two" },
-      h("div", { class: "editor" }, h("h3", {}, "Use these skills in Claude Code"),
-        h("p", { class: "hint" }, "Writes each skill as <name>/SKILL.md in the format Claude Code reads (name and description in the front matter, the steps below). A file you changed there is left alone."),
-        to, h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => { exported = await api.skillExport(to.value).catch((e) => ({ error: e.message })); show(); } }, "Export"),
-          h("span", { class: "hint" }, "on the computer running Loopwright")),
-        exported ? (exported.error ? h("p", { class: "fail-why" }, exported.error) : h("ul", { class: "plain" }, exported.skills.map((x) => h("li", {}, h("code", {}, x.path), ` ${x.status}`)))) : null),
-      h("div", { class: "editor" }, h("h3", {}, "Install a skill from a link"),
-        h("p", { class: "hint" }, "A skill is text that sits in your agent's prompt whenever it matches, so it is fetched and shown to you first, with anything that reads like an instruction to the agent flagged. Nothing is saved until you press Install."),
-        url, h("div", { class: "row" }, h("button", { onclick: async () => { fetched = await api.skillFetch(url.value); show(); } }, "Fetch and show me")),
-        fetched ? (fetched.error ? h("p", { class: "fail-why" }, fetched.error) : h("div", { class: "preview" },
-          h("p", {}, h("b", {}, fetched.name), `: ${fetched.description}`), h("p", { class: "hint" }, `Triggers: ${fetched.triggers.join(", ") || "(none)"} · ${fmt(fetched.bytes)} bytes from ${fetched.url}`),
-          fetched.findings.length ? h("ul", { class: "checks" }, fetched.findings.map((f) => h("li", { class: "no" }, h("span", {}, `Reads like an instruction to the agent (${f.label})`, h("small", {}, `  ${f.excerpt}`))))) : h("p", { class: "pass" }, "Nothing in it reads like an instruction to the agent."),
-          h("pre", { class: "data" }, fetched.body),
-          h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
-            const r = await api.skillInstall(fetched).catch((e) => ({ error: e.message }));
-            fetched = null; say(r.error ? `Not installed: ${r.error}` : `Installed the skill ${r.name}.`);
-          } }, fetched.findings.length ? "Install anyway" : "Install"), h("button", { onclick: () => { fetched = null; show(); } }, "Discard")))) : null));
-  }
-
   async function show() {
     const m = await api.memory();
     const live = m.facts.filter((f) => !f.superseded_by && f.status !== "pending" && f.status !== "rejected");
@@ -552,8 +514,9 @@ export function createMemory(actions = {}) {
       pane = [table(m.episodes.map((e) => h("tr", {}, h("td", { class: "n" }, e.day), h("td", {}, e.summary))), "No episodes yet. One is written each time consolidation runs."),
         h("p", { class: "note" }, "Episodic memory: what happened and when, as dated summaries. Facts say what is true; episodes say what took place.")];
     } else if (tab === "skills") {
-      pane = [h("p", { class: "note", style: "margin-bottom:12px" }, "Procedural memory: how to do things. Each skill's one-line description is always in the prompt; its instructions load only when a trigger appears in the message. Edit one, write a new one here, or teach the agent in chat: \"When I ask for a standup update, always give three bullets\"."),
-        skillsTransfer(), skillEditor({ name: "", description: "", triggers: [], body: "" }), m.skills.map((x) => skillEditor(x))];
+      pane = await skillsTab(ctx);
+    } else if (tab === "import") {
+      pane = await importTab(ctx);
     } else if (tab === "identity") {
       const area = h("textarea", { rows: 14 }, m.identity);
       pane = [h("div", { class: "editor" }, h("h3", {}, "The identity prompt"),
@@ -572,21 +535,14 @@ export function createMemory(actions = {}) {
         h("h2", {}, "Notes"), table(m.notes.map((n) => h("tr", {}, h("td", {}, n.text), h("td", { class: "hint" }, when(n.created)))), "Empty."),
         h("h2", {}, "Outbox"), table(m.outbox.map((o) => h("tr", {}, h("td", {}, o.recipient), h("td", {}, o.body))), "Empty. Messages the agent \"sends\" land here and go nowhere else; the tool exists so the approval flow has something real to guard.")];
     }
-    const file = h("input", { type: "file", accept: "application/json,.json", hidden: true, onchange: async () => {
-      const chosen = file.files[0];
-      if (!chosen) return;
-      let parsed;
-      try { parsed = JSON.parse(await chosen.text()); } catch { return say("That file is not JSON."); }
-      const r = await api.memoryImport(parsed).catch((e) => ({ error: e.message }));
-      say(r.error ? `Could not import it: ${r.error}` : `Imported ${r.facts} fact(s), ${r.subjects} new subject(s) and ${r.episodes} episode(s); ${r.skipped} were already here.`);
-    } });
     put(root, spaceNote(),
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Memory"),
           h("p", { class: "sub" }, `Everything the agent keeps between turns, filed by subject: the database is ${m.db}, and a readable Markdown copy (one file per subject) is kept in ${m.folder || "the memory folder next to it"}. Nothing here is hidden from you, and you can change or delete any of it.`)),
         api.static ? null : h("div", { class: "row-actions" },
           h("button", { onclick: async () => download(`loopwright-memory-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await api.memoryExport(), null, 1)) }, "Export"),
-          h("button", { onclick: () => file.click() }, "Import"), file,
+          h("button", { title: "From another assistant (Claude Code, Codex, Hermes, OpenClaw, ChatGPT), a folder of notes, or a Loopwright export",
+            onclick: () => { note = ""; resetImport(); go(null, "import"); } }, "Import"),
           h("button", { onclick: async () => { if (confirm("Delete all facts, subjects, episodes, messages, notes and calendar events?")) { await api.resetMemory(); go(null); } } }, "Wipe everything"))),
       note ? h("p", { class: "notice", role: "status" }, note, " ", h("button", { class: "linkish", onclick: () => say("") }, "OK")) : null,
       review(m),
@@ -595,17 +551,25 @@ export function createMemory(actions = {}) {
         h("div", { class: "tile" }, h("b", {}, live.length), h("span", {}, "Facts in use")),
         h("div", { class: `tile ${m.review?.length ? "bad" : ""}` }, h("b", {}, m.review?.length || 0), h("span", {}, "Waiting for your OK")),
         h("div", { class: "tile" }, h("b", {}, m.episodes.length), h("span", {}, "Episodes")),
-        h("div", { class: "tile" }, h("b", {}, m.skills.length), h("span", {}, "Skills")),
+        h("div", { class: `tile ${m.drafts ? "bad" : ""}` }, h("b", {}, m.skills.length), h("span", {}, m.drafts ? `Skills (${m.drafts} draft${m.drafts === 1 ? "" : "s"} waiting)` : "Skills")),
         h("div", { class: "tile" }, h("b", {}, m.counts.messages), h("span", {}, "Messages (working)"))),
-      h("div", { class: "subtabs" }, TABS.map(([id, label]) => h("button", { class: tab === id && !open ? "on" : "", onclick: () => { tab = id; note = ""; go(null); } }, label))),
+      h("div", { class: "subtabs" }, TABS.map(([id, label]) => h("button", { class: tab === id && !open ? "on" : "", onclick: () => { note = ""; if (id === "import") resetImport(); go(null, id); } }, label))),
       pane);
   }
-  // A subject has its own address (#memory/alex), so the back button and a shared link both work.
-  function go(id) {
-    const want = id ? `#memory/${encodeURIComponent(id)}` : "#memory";
+  // A subject has its own address (#memory/alex), and so does each tab (#memory/:skills), so the back button
+  // and a shared link both work. The colon cannot start a subject's id.
+  function go(id, toTab = tab) {
+    const want = id ? `#memory/${encodeURIComponent(id)}` : toTab === "subjects" ? "#memory" : `#memory/:${toTab}`;
     if (location.hash === want) show(); else location.hash = want;
   }
-  return { show(arg) { open = arg ? decodeURIComponent(arg) : null; if (open) tab = "subjects"; return show(); } };
+  return {
+    show(arg) {
+      const raw = arg ? decodeURIComponent(arg) : "";
+      if (raw.startsWith(":")) { open = null; tab = TABS.some(([id]) => id === raw.slice(1)) ? raw.slice(1) : "subjects"; }
+      else { open = raw || null; if (open || !arg) tab = "subjects"; }
+      return show();
+    },
+  };
 }
 
 // ============================================================ TOOLS

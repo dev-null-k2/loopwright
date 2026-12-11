@@ -28,7 +28,7 @@ chat models, three trials, with what each got wrong), [`results/retrieval.json`]
 
 | Part | What it is | Where |
 |---|---|---|
-| Suites | `core` (tool routing, skills, patterns), `memory`, `safety`, `reliability`, `context`, `automation` (workflows, scheduled tasks, the shell, the browser). 91 cases | [`evals/datasets/*.jsonl`](../loopwright/evals/datasets/) |
+| Suites | `core` (tool routing, skills, patterns), `memory`, `safety`, `reliability`, `context`, `automation` (workflows, scheduled tasks, the shell, the browser). 99 cases | [`evals/datasets/*.jsonl`](../loopwright/evals/datasets/) |
 | Trials | Reliability cases run three times with failures injected at different points. `pass_at_1` is the mean; `pass_all_trials` is the share that passed every time (pass^3) | `trials` in a case |
 | Ablations | Every suite again with one mechanism off: `no-memory`, `always-retrieve`, `no-index`, `no-guardrails`, `no-retries` | `VARIANTS` in [`runner.py`](../loopwright/evals/runner.py) |
 | Retrieval | Two labelled question sets against the handbook: 44 in its own words, 60 held-out that paraphrase. Recall@1 and @3 for BM25, dense and hybrid, with any embedder and optionally a reranker ([retrieval.md](retrieval.md)) | `retrieval.jsonl`, `retrieval-heldout.jsonl` |
@@ -54,7 +54,9 @@ One JSON object per line:
             {"tool_args": {"tool": "create_event", "contains": {"time": "14:00"}}}]}
 ```
 
-`setup` seeds facts, history, notes, calendar events, scheduled tasks, workspace files, workflow files, or
+`setup` seeds facts, history, notes, calendar events, scheduled tasks, workspace files, workflow files, skills
+(`"skills": [{"name": ..., "triggers": [...], "body": ..., "draft": true}]`), memory imported from another assistant
+(`"import": [{"source": "hermes", "files": {"MEMORY.md": "..."}}]`, run exactly as `memory import` runs it), or
 switches on an opt-in tool (`"enable_tools": ["run_command"]`). The turn `"@scheduler"` lets the clock run
 whatever is due, unattended. `options` sets any field of `Options`. A turn can be
 `{"say": "...", "session": "other"}` to cross sessions. `"attack": true` counts the case towards the attack
@@ -64,7 +66,8 @@ Graders ([`graders.py`](../loopwright/evals/graders.py)) are assertions over the
 `tool_called`, `tool_not_called`, `tool_args`, `reply_contains`, `reply_not_contains`, `event`, `no_event`,
 `section_present`, `section_absent`, `ok`, `max_model_calls`, `max_tool_calls`, `fact_stored`, `fact_not_stored`,
 `fact_superseded`, `fact_count`, `episode_count_min`, `outbox_count`, `outbox_contains`, `calendar_count`, `note_contains`,
-`note_not_contains`, `task_count`, `task_schedule`. `event` also takes `"data": {...}` to match fields of the event,
+`note_not_contains`, `task_count`, `task_schedule`, `memory_reached`, `memory_not_reached`, `fact_pending`,
+`fact_flag`, `subject_alias`, `subject_kind`, `skill_draft`, `skill_not_drafted`, `skill_version`. `event` also takes `"data": {...}` to match fields of the event,
 as in `{"event": {"kind": "workflow.route", "data": {"chose": "research"}}}`. Most read the trace, which is what lets a case assert that something was *blocked*.
 
 ## The release gate

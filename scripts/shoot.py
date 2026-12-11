@@ -127,6 +127,18 @@ async def main() -> None:
         await page.evaluate("document.querySelector('.page').scrollTop = 520")
         await page.wait_for_timeout(300)
         await page.screenshot(path=f"{OUT}/memory-subject.png")
+        await page.goto(URL + "#memory/:skills")                                          # a skill the agent wrote, waiting
+        await page.wait_for_timeout(900)
+        await page.evaluate("document.getElementById('view-memory').scrollTop = 330")
+        await page.wait_for_timeout(300)
+        await page.screenshot(path=f"{OUT}/memory-skills.png")
+        await page.goto(URL + "#memory/:import")                                          # an import, previewed
+        await page.wait_for_timeout(700)
+        await page.click('button:has-text("Show the recorded example")')
+        await page.wait_for_timeout(700)
+        await page.evaluate("document.getElementById('view-memory').scrollTop = 330")
+        await page.wait_for_timeout(300)
+        await page.screenshot(path=f"{OUT}/memory-import.png")
         await browser.close()
         if errors:
             sys.exit("page errors: " + "; ".join(errors))

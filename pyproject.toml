@@ -38,7 +38,8 @@ include = ["loopwright*"]
 
 [tool.setuptools.package-data]
 loopwright = ["web/*", "web/js/*", "web/fonts/*", "learn/*.toml", "skills/*/SKILL.md", "kb/*.md",
-              "fixtures/*", "fixtures/site/*", "flows/*.toml", "evals/datasets/*.jsonl", "workshop/*.toml"]
+              "fixtures/*", "fixtures/site/*", "flows/*.toml", "evals/datasets/*.jsonl", "workshop/*.toml",
+              "hub/index.json", "hub/skills/*/SKILL.md"]
 
 [tool.ruff]
 line-length = 130

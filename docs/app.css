@@ -666,6 +666,29 @@ table.data-grid td { font: 12.5px/1.4 var(--code); max-width: 420px; overflow-wr
 ul.plain { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13.5px; } ul.plain li { margin: 2px 0; overflow-wrap: anywhere; }
 .preview { border-top: 1px solid var(--line-2); margin-top: 10px; padding-top: 8px; }
 
+/* ---- skills: drafts the agent wrote, versions, hubs; and importing memory */
+.editor.quiet { background: transparent; border-style: dashed; }
+.draft-skill { border-left: 4px solid var(--warn); }
+.draft-skill .row, .skill-card .row, .version .row, .import-report .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.draft-skill input, .draft-skill textarea, .inline-editor input, .inline-editor textarea { width: 100%; }
+.skill-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 10px; margin-bottom: 18px; }
+.skill-list .editor { margin: 0; }
+.skill-card { border-left: 4px solid var(--memory); } .skill-card.look { border-left-color: var(--warn); }
+.skill-card h3 { margin: 0; } .skill-card p { margin: 4px 0; }
+.skill-card details summary { cursor: pointer; color: var(--ink-2); font-size: 13.5px; margin-top: 6px; }
+.skill-card pre.data { max-height: 240px; }
+.inline-editor { border-top: 1px solid var(--line-2); margin-top: 8px; padding-top: 8px; }
+.versions { border-top: 1px solid var(--line-2); margin-top: 10px; padding-top: 6px; }
+.version { margin: 10px 0; } .version .linediff { margin-top: 4px; }
+.import-source { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--memory); border-radius: var(--r); }
+.import-source b { font: 600 16px var(--sign); } .import-source button { align-self: flex-start; margin-top: 4px; }
+.import-report .tiles { margin: 8px 0 12px; }
+.import-report td:nth-child(2) { min-width: 220px; }
+.editor.done { border-left: 4px solid var(--ok); }
+.badge.bad { background: color-mix(in srgb, var(--blocked) 14%, var(--panel)); color: var(--blocked); }
+.badge.skip { color: var(--ink-3); }
+.fb-why { display: flex; gap: 6px; flex-basis: 100%; } .fb-why input { flex: 1; min-width: 0; }
+
 /* ---- practice: flashcards, explain it back, a timed round, the judge */
 .deck-stats { padding: 10px 8px; } .deck-stats p + p { margin-top: 8px; }
 .explain { margin-top: 12px; border-top: 1px solid var(--line-2); padding-top: 10px; }

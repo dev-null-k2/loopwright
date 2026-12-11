@@ -435,6 +435,54 @@ question = "You have fifty procedures the agent may need. How do you give it all
 answer = "Progressive disclosure. Each procedure is a skill with a short description that is always in context, a few dozen tokens each, and a full body that is loaded only when the request matches. The agent knows what exists without paying for all of it. I test that each skill fires on its own requests and not on others."
 
 [[concept]]
+id = "self-improving-skills"
+term = "Self-improving skills"
+aliases = ["skill learning", "learning skills from experience", "agent-written skills", "skill drafts", "skill refinement", "skill versions"]
+pillar = "memory"
+node = "procedural"
+kinds = ["skill.propose", "skill.refine"]
+one_liner = "After a job that took several tools, the agent writes the procedure up as a skill, and improves skills it used; you approve each change."
+explain = "Two moments teach. When a turn finishes a job with two or more different tools, Loopwright writes the steps up as a SKILL.md (with a real model, one model call; offline, rules from the trace) and leaves it as a draft. When a skill was used and a step failed before another call fixed it, the fix is written into the skill as a 'watch out' line; when the same steps ran but the skill did not load, the message's words are proposed as new triggers; when you mark a reply Bad and say why, your note is written into the skill that was used. Every one of these is a draft: nothing loads until you approve it in Memory, Skills, where you can read the change beside the current version and edit it first. Approved changes are new versions, and the old text is kept."
+why = "An agent that cannot learn repeats its mistakes and makes you re-explain your procedures. An agent that learns without review can teach itself a wrong procedure, or worse, one an attacker wrote for it."
+tradeoff = "Drafts wait for a person, so learning is slower than fully automatic self-improvement. Turns that read untrusted content never teach, which leaves out some useful research procedures; that is the price of not letting a web page write the agent's instructions."
+file = "loopwright/memory/skill_learning.py"
+try = "What's 18% of 2450, and save that as a note"
+question = "Should an agent rewrite its own instructions based on experience? How would you make that safe?"
+answer = "Yes, with three constraints. Learn only from successful multi-step work, and capture the procedure, not the values, so it generalises. Never learn from a turn that read untrusted content, because a learned instruction is a persistent prompt injection waiting to happen. And make every change a reviewed draft: versioned, diffable against what it replaces, approved by a person, and measured afterwards by how often turns that used it go well or get marked bad."
+
+[[concept]]
+id = "skills-hub"
+term = "Skills hub"
+aliases = ["skill marketplace", "skill registry", "sharing skills", "agentskills", "SKILL.md format", "install a skill"]
+pillar = "memory"
+node = "procedural"
+kinds = []
+one_liner = "A shared index of skills you can browse, read, install and update, and a way to publish your own."
+explain = "A hub is an index.json listing skills, each a SKILL.md in the open format other agents read too (name and description in the front matter, instructions below). Loopwright ships with one hub in loopwright/hub/, and you can add others by https address or by folder. Installing reads the skill and scans it first: anything that reads like an instruction to the agent rather than a procedure, or like a credential, is flagged before you decide. Installed skills remember which hub and version they came from, so a newer version on the hub shows up as an update, with the difference shown. Publishing writes one of your skills into a hub folder and its index, ready to commit and share."
+why = "Procedures are worth sharing, and an agent's skills should not be trapped in one tool."
+tradeoff = "A skill from someone else is text that will sit in your agent's prompt. A scan catches the obvious; reading it before installing is still your job, which is why install always shows the text first."
+file = "loopwright/memory/skills.py"
+try = "Write me a bug report: the export button does nothing on Safari"
+question = "Your team wants to share agent procedures across products. What could go wrong, and how would you design the sharing?"
+answer = "A shared skill is shared prompt text, so the risks are injection and drift. I'd use a plain, reviewable format, an index with versions and authors, a scan on install that flags instructions aimed at the agent and secrets, install-shows-text-first, provenance on every installed skill so updates can be diffed, and evals that run each shared skill's triggers so one cannot hijack unrelated requests."
+
+[[concept]]
+id = "memory-import"
+term = "Importing memory from other assistants"
+aliases = ["memory migration", "import memory", "CLAUDE.md", "MEMORY.md", "USER.md", "portable memory"]
+pillar = "memory"
+node = "consolidate"
+kinds = ["memory.import"]
+one_liner = "Read what another assistant remembers about you, and file it through the same checks as anything you tell this one."
+explain = "Claude Code keeps CLAUDE.md, rules and per-project auto-memory notes; Codex keeps generated memory summaries; Hermes keeps MEMORY.md and USER.md, entries separated by §; OpenClaw keeps USER.md, MEMORY.md and dated daily notes. Loopwright finds these in their default places (or reads files you give it, or text you paste), turns each line into a sentence, and sends it through the same decision as its own background memory pass: filed by subject, compared with what is known, flagged if sensitive, held for your OK if the source marked it inferred or it is a private fact about someone, refused if it is a card number or a password. Daily notes become dated episodes. A preview runs the real decision against a scratch copy of your memory first, so you see exactly what will happen; the import itself is recorded like a turn and can be replayed, and every fact links back to its file and line."
+why = "Your memory should belong to you, not to whichever assistant you used first. Moving it should not mean trusting it blindly."
+tradeoff = "Other assistants' files have no fixed schema, so the reading is rule-based and imperfect: a line can land under the wrong subject. That is why the preview exists and why every imported fact is marked imported and can be corrected."
+file = "loopwright/memory/importers.py"
+try = "What do you know about Priya?"
+question = "A customer wants to move users from one assistant to yours and keep what it remembered. How do you do it safely?"
+answer = "Treat the old memory as untrusted input, not as truth. Parse it into candidate facts, run each through the same write policy as new memories (deduplicate, supersede, classify sensitive data, refuse secrets, hold inferences for review), keep provenance so imported facts are distinguishable, preview the exact outcome before writing, and make the import auditable and reversible."
+
+[[concept]]
 id = "retrieval-gate"
 term = "Retrieval gate"
 aliases = ["memory gate", "adaptive retrieval", "retrieve or not", "selective retrieval"]

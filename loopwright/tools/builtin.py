@@ -163,18 +163,27 @@ def forget(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 
 def create_skill(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """Procedural memory written by the agent itself: a new SKILL.md."""
-    from loopwright.memory.skills import save_skill
+    """Procedural memory you asked for, in so many words: a SKILL.md, live at once. Teaching a skill again
+    makes its next version; the one it replaces is kept in its history."""
+    from loopwright.memory.skills import parse_skill, save_skill
     try:
-        path = save_skill(ctx.home, args["name"], args["description"], args.get("triggers", []), args["instructions"])
+        path = save_skill(ctx.home, args["name"], args["description"], args.get("triggers", []), args["instructions"],
+                          {"source": "you", "from_turn": ctx.rec.turn_id})
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
-    ctx.rec.emit("skills.create", "procedural", f"New skill saved: {path.parent.name}",
-                 "The agent wrote a procedure to disk. From the next turn its one-line description is always in "
-                 "the prompt, and its body loads when a trigger matches. This is how an agent is taught, "
-                 "without retraining anything.",
-                 src="tools", data={"name": path.parent.name, "triggers": args.get("triggers", []), "path": str(path)})
-    return {"saved": True, "name": path.parent.name, "triggers": args.get("triggers", [])}
+    skill = parse_skill(path)
+    version = skill.version if skill else 1
+    old = path.parent / "history" / f"v{version - 1}.md"
+    ctx.rec.emit("skills.create", "procedural",
+                 f"Skill {path.parent.name} updated to version {version}" if version > 1 else f"New skill saved: {path.parent.name}",
+                 ("You taught a skill you had taught before, so this is its next version. The previous text is kept in "
+                  f"skills/{path.parent.name}/history/v{version - 1}.md, and the cockpit shows the two side by side. "
+                  if version > 1 else "The agent wrote a procedure to disk because you asked it to. ")
+                 + "From the next turn its one-line description is always in the prompt, and its body loads when a "
+                 "trigger matches. This is how an agent is taught, without retraining anything.",
+                 src="tools", data={"name": path.parent.name, "triggers": args.get("triggers", []), "path": str(path),
+                                    "version": version, "previous": old.read_text(encoding="utf-8") if old.is_file() else ""})
+    return {"saved": True, "name": path.parent.name, "triggers": args.get("triggers", []), "version": version}
 
 
 def search_knowledge(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:

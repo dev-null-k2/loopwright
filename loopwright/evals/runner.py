@@ -107,6 +107,13 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
     if setup.get("enable_tools"):
         (agent.home / "settings.json").write_text(json.dumps({"enabled_tools": setup["enable_tools"]}), encoding="utf-8")
         agent.load_extensions()
+    for spec in setup.get("import", []):              # memory brought in from another assistant, as `memory import` does
+        from loopwright.memory import importers
+        importers.run(agent.home, agent.store, spec["source"], [(n, t) for n, t in spec["files"].items()], commit=True)
+    for skill in setup.get("skills", []):              # a skill as if you had taught it, or a draft the agent wrote
+        from loopwright.memory import skills as sk
+        save = sk.save_draft if skill.get("draft") else sk.save_skill
+        save(agent.home, skill["name"], skill["description"], skill["triggers"], skill["body"], skill.get("meta", {}))
     workspace = agent.home / "workspace"
     for name, text in setup.get("files", {}).items():
         workspace.mkdir(parents=True, exist_ok=True)

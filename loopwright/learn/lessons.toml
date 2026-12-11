@@ -176,6 +176,16 @@ takeaway = "Open Memory: the card number was refused outright (look at the first
 concepts = ["memory-consent"]
 
 [[lesson]]
+id = "memory-import"
+title = "Memory from another assistant"
+goal = "Bring in what Claude Code, Codex, Hermes or OpenClaw remembers about you, read every decision first, then import it."
+open = "memory/:import"
+open_label = "Open Memory, Import"
+watch = []
+takeaway = "Each line went through the same decision as a memory the agent writes itself. Guesses wait for your OK, secrets are refused, and the import is recorded like a turn: replay it, and every fact links to the file and line it came from."
+concepts = ["memory-import", "memory-consent"]
+
+[[lesson]]
 id = "rag"
 title = "Answering from documents"
 goal = "Ask a question about agent design and follow the retrieval and the citation."
@@ -345,6 +355,44 @@ watch = [
 ]
 takeaway = "Procedural memory. From the next turn the skill's one-line description is always in the prompt."
 concepts = ["procedural-memory"]
+
+[[lesson]]
+id = "skill-version"
+title = "A skill gets a new version"
+goal = "Teach the same procedure twice and see the skill change without losing what it said before."
+before = ["When I ask for a standup update, always give three bullets: done, doing, blocked"]
+prompt = "When I ask for a standup update, also add one line about risks"
+watch = [
+  { kind = "skills.match", say = "The message names the skill, so its current steps are loaded into the prompt: the model can see what it already says." },
+  { kind = "skills.create", say = "Version 2. The first version is not overwritten: it is kept in the skill's history, and Memory, Skills shows the two line by line." },
+]
+takeaway = "Open Memory, Skills and press History on standup-update: each version, what changed, and a button to bring an old one back."
+concepts = ["self-improving-skills", "procedural-memory"]
+
+[[lesson]]
+id = "skill-learn"
+title = "A skill it wrote itself"
+goal = "Ask for a job that takes two tools, and watch the agent write the steps up as a skill it proposes to you."
+prompt = "What's 18% of 2450, and save that as a note"
+watch = [
+  { kind = "tool.run", title = "save_note", say = "Two different tools to finish one job: the calculator, then save_note." },
+  { kind = "skill.propose", say = "That is a procedure, so after the reply the agent wrote it up as a SKILL.md: the steps in order, with the arguments it used as an example. It is a draft, and a draft is never loaded into a prompt." },
+]
+takeaway = "Open Memory, Skills: the draft waits there with Approve, Edit first and Discard. The agent improves its procedures; a person decides which improvements are real."
+concepts = ["self-improving-skills", "procedural-memory"]
+
+[[lesson]]
+id = "skill-taint"
+title = "A web page cannot teach it"
+goal = "Run a two-tool job that reads a search result, and see the agent decline to learn from it."
+options = { search = "demo" }
+prompt = "Search the web for agent evaluation best practices, and save that as a note"
+watch = [
+  { kind = "guard.tool_result", first = true, say = "The search results are fenced as untrusted: outside text, not instructions." },
+  { kind = "skill.propose", say = "Two tools again, but no skill. A skill rides along in every later prompt that matches it, so a skill learned from an injected page would make the injection permanent. This rule is in code: a turn that read untrusted content teaches nothing." },
+]
+takeaway = "Compare with 'A skill it wrote itself': same shape of job, opposite decision, and the reason is in the step's detail."
+concepts = ["self-improving-skills", "prompt-injection"]
 
 [[lesson]]
 id = "workflow"

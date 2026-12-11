@@ -2,6 +2,9 @@
 name: explain-concept
 description: Explain an agent-design term the way a good interviewer would want to hear it.
 triggers: what is, what's a, what are, explain, how does, how do, why does, why do, define, walk me through
+tools: search_knowledge
+version: 1
+source: bundled
 ---
 When the user asks about a concept in agent design:
 

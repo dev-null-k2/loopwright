@@ -27,6 +27,8 @@ flowchart LR
   M -- answer --> GO[Output guardrails] --> Reply --> Gateway
   Reply -. save .-> WM
   WM -. every few exchanges .-> CO[Consolidation] --> SM
+  Reply -. a multi-step job .-> SL[Skill learning: drafts you approve] -.-> SK
+  Other[Another assistant's memory files] -. import, previewed .-> CO
   Reply --> Ops[Turn checks, receipt, trace]
 ```
 
@@ -41,7 +43,7 @@ flowchart LR
 | `_run_loop` | model, tool gate, tools, tool-result guard, checkpoints | [`loop.py`](../loopwright/loop.py): call the model, run what it asks for, append results, repeat |
 | `_review` | critic | Only with `pattern=reflect`: grade the draft, allow one revision |
 | `_guard_reply` | output guard | Mask secrets, verify citations |
-| `_finish` | reply, save, consolidation, turn checks, receipt, trace | Runs even when the turn failed, so there is always a reply and always a trace |
+| `_finish` | reply, save, consolidation, skill learning, turn checks, receipt, trace | Runs even when the turn failed, so there is always a reply and always a trace. After a successful turn that took several tools, skill learning may write a draft skill, or a draft revision of one that was used; drafts wait for your approval ([docs/skills.md](skills.md)) |
 
 A message of the form `/workflow <name>` takes a different middle: instead of `_prepare`, `_run_loop` and
 `_review`, the harness runs `_run_workflow`, which executes a fixed graph from
@@ -103,7 +105,8 @@ Everything is under `~/.loopwright/` (override with `LOOPWRIGHT_HOME`):
 
 ```
 state.db        SQLite: messages, sessions, subjects, facts (and which turn used each), episodes, calendar, notes,
-                outbox, tool_log, checkpoints, scheduled tasks and results waiting to be delivered to a chat
+                outbox, tool_log, checkpoints, scheduled tasks and results waiting to be delivered to a chat, and
+                each use of a skill with how that turn went
 memory/         a readable Markdown copy of long-term memory, one file per subject, rewritten when it changes
 learning.json   your flashcard boxes, explain-it-back answers and mock-round scorecards
 traces/         one JSONL file per turn; traces/shots/ holds the browser agent's screenshots
@@ -111,10 +114,11 @@ workflows/      your workflow files (bundled ones live in the package)
 evals/          mine.jsonl: eval cases you saved from your own runs
 compare/        the last model comparison and its traces
 feedback.jsonl  thumbs up and down on replies
-skills/         your skills (bundled ones live in the package)
+skills/         your skills, each with history/ (earlier versions); _drafts/ holds what the agent proposed
+                (bundled skills and the bundled hub live in the package)
 tools/          your Python tools
 mcp.json        MCP servers to connect
-settings.json   tools you switched off, and opt-in tools you switched on
+settings.json   tools you switched off, opt-in tools you switched on, and the skill hubs you added
 IDENTITY.md     your identity prompt, if you replaced it
 classroom/      the scratch copy the lessons run in
 ```

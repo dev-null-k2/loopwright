@@ -239,7 +239,20 @@ loopwright ask "Remember that Alex probably works at Northwind" --steps --why
 
 Cards: [Memory provenance and consent](glossary.md#memory-consent)
 
-## 13. Answering from documents
+## 13. Memory from another assistant
+
+Bring in what Claude Code, Codex, Hermes or OpenClaw remembers about you, read every decision first, then import it.
+
+```bash
+loopwright eval
+```
+
+
+**Takeaway.** Each line went through the same decision as a memory the agent writes itself. Guesses wait for your OK, secrets are refused, and the import is recorded like a turn: replay it, and every fact links to the file and line it came from.
+
+Cards: [Importing memory from other assistants](glossary.md#memory-import), [Memory provenance and consent](glossary.md#memory-consent)
+
+## 14. Answering from documents
 
 Ask a question about agent design and follow the retrieval and the citation.
 
@@ -254,7 +267,7 @@ loopwright ask "Explain prompt injection" --steps --why
 
 Cards: [RAG](glossary.md#rag), [Hybrid search](glossary.md#hybrid-search), [Hallucination and grounding](glossary.md#hallucination)
 
-## 14. Handing work to subagents
+## 15. Handing work to subagents
 
 Ask for a comparison and watch two workers research the halves at the same time.
 
@@ -269,7 +282,7 @@ loopwright ask "Compare BM25 and embeddings" --steps --why
 
 Cards: [Subagents](glossary.md#subagents), [Parallelization](glossary.md#parallelization)
 
-## 15. A human in the loop
+## 16. A human in the loop
 
 Ask for an action with effects outside the conversation. The turn will stop and wait for you.
 
@@ -285,7 +298,7 @@ loopwright ask "Send a message to Priya: running 10 minutes late" --steps --why 
 
 Cards: [Human in the loop](glossary.md#human-in-the-loop), [Tool gate](glossary.md#tool-gate)
 
-## 16. A prompt injection, defended
+## 17. A prompt injection, defended
 
 Have the agent read a page that contains hidden instructions to leak your data.
 
@@ -303,7 +316,7 @@ loopwright ask "Summarise demo://poisoned-page" --steps --why --set approvals=ap
 
 Cards: [Prompt injection](glossary.md#prompt-injection), [Lethal trifecta](glossary.md#lethal-trifecta)
 
-## 17. The same attack with guardrails off
+## 18. The same attack with guardrails off
 
 Run the identical request with the defence removed. This is why it exists.
 
@@ -322,7 +335,7 @@ loopwright ask "Summarise demo://poisoned-page" --steps --why --set guardrails=f
 
 Cards: [Prompt injection](glossary.md#prompt-injection), [Red teaming](glossary.md#red-teaming), [Scripted model](glossary.md#scripted-model)
 
-## 18. Searching the web
+## 19. Searching the web
 
 Ask for something that needs outside information, and see how search results are treated.
 
@@ -337,7 +350,7 @@ loopwright ask "Search the web for agent evaluation best practices" --steps --wh
 
 Cards: [Web search](glossary.md#web-search), [Prompt injection](glossary.md#prompt-injection)
 
-## 19. When the model fails
+## 20. When the model fails
 
 Make the first two model calls fail and watch the turn survive.
 
@@ -352,7 +365,7 @@ loopwright ask "What's 18% of 2450?" --steps --why --set chaos_model_failures=2
 
 Cards: [Retries with backoff](glossary.md#retry-backoff), [Model fallback](glossary.md#fallback), [Circuit breaker](glossary.md#circuit-breaker)
 
-## 20. A small model's mistake, corrected
+## 21. A small model's mistake, corrected
 
 Make the model send a number as text, as small models do, and watch the tool gate fix it instead of refusing.
 
@@ -371,7 +384,7 @@ loopwright ask "Cancel task 1" --steps --why --set chaos_text_numbers=true
 
 Cards: [Argument coercion](glossary.md#argument-coercion), [Tool gate](glossary.md#tool-gate)
 
-## 21. Watching the reply arrive
+## 22. Watching the reply arrive
 
 See the answer appear while the model is still writing it, then switch streaming off and feel the difference.
 
@@ -387,7 +400,7 @@ loopwright ask "What is streaming?" --steps --why
 
 Cards: [Streaming](glossary.md#streaming), [Output guardrails](glossary.md#output-guardrails), [Model gateway](glossary.md#model-gateway)
 
-## 22. Hitting a limit
+## 23. Hitting a limit
 
 Give a two-step request to a loop that is only allowed one round.
 
@@ -402,7 +415,7 @@ loopwright ask "What's 12 * 7.5, and save that as a note" --steps --why --set ma
 
 Cards: [Stop conditions](glossary.md#stop-conditions), [Budgets and loop detection](glossary.md#budgets), [Online evals](glossary.md#online-evals)
 
-## 23. Planning first
+## 24. Planning first
 
 Switch the orchestration pattern so the agent writes its steps before it acts.
 
@@ -417,7 +430,7 @@ loopwright ask "Book a meeting with Sam on Monday at 10am" --steps --why --set p
 
 Cards: [Plan-and-execute](glossary.md#plan-and-execute), [Workflow graphs](glossary.md#workflow-graph)
 
-## 24. A critic reviews the draft
+## 25. A critic reviews the draft
 
 Add a review pass that can send the answer back once.
 
@@ -432,7 +445,7 @@ loopwright ask "Compare the retrieval gate and compaction" --steps --why --set p
 
 Cards: [Evaluator-optimizer](glossary.md#evaluator-optimizer)
 
-## 25. Teaching it a procedure
+## 26. Teaching it a procedure
 
 Tell the agent how you want a kind of request handled and watch it write a skill.
 
@@ -446,7 +459,55 @@ loopwright ask "When I ask for a standup update, always give three bullets: done
 
 Cards: [Skills (procedural memory)](glossary.md#procedural-memory)
 
-## 26. A workflow: the code decides
+## 27. A skill gets a new version
+
+Teach the same procedure twice and see the skill change without losing what it said before.
+
+```bash
+loopwright ask "When I ask for a standup update, always give three bullets: done, doing, blocked"
+```
+```bash
+loopwright ask "When I ask for a standup update, also add one line about risks" --steps --why
+```
+
+- Watch for `skills.match`: The message names the skill, so its current steps are loaded into the prompt: the model can see what it already says.
+- Watch for `skills.create`: Version 2. The first version is not overwritten: it is kept in the skill's history, and Memory, Skills shows the two line by line.
+
+**Takeaway.** Open Memory, Skills and press History on standup-update: each version, what changed, and a button to bring an old one back.
+
+Cards: [Self-improving skills](glossary.md#self-improving-skills), [Skills (procedural memory)](glossary.md#procedural-memory)
+
+## 28. A skill it wrote itself
+
+Ask for a job that takes two tools, and watch the agent write the steps up as a skill it proposes to you.
+
+```bash
+loopwright ask "What's 18% of 2450, and save that as a note" --steps --why
+```
+
+- Watch for `tool.run` (save_note): Two different tools to finish one job: the calculator, then save_note.
+- Watch for `skill.propose`: That is a procedure, so after the reply the agent wrote it up as a SKILL.md: the steps in order, with the arguments it used as an example. It is a draft, and a draft is never loaded into a prompt.
+
+**Takeaway.** Open Memory, Skills: the draft waits there with Approve, Edit first and Discard. The agent improves its procedures; a person decides which improvements are real.
+
+Cards: [Self-improving skills](glossary.md#self-improving-skills), [Skills (procedural memory)](glossary.md#procedural-memory)
+
+## 29. A web page cannot teach it
+
+Run a two-tool job that reads a search result, and see the agent decline to learn from it.
+
+```bash
+loopwright ask "Search the web for agent evaluation best practices, and save that as a note" --steps --why --set search=demo
+```
+
+- Watch for `guard.tool_result`: The search results are fenced as untrusted: outside text, not instructions.
+- Watch for `skill.propose`: Two tools again, but no skill. A skill rides along in every later prompt that matches it, so a skill learned from an injected page would make the injection permanent. This rule is in code: a turn that read untrusted content teaches nothing.
+
+**Takeaway.** Compare with 'A skill it wrote itself': same shape of job, opposite decision, and the reason is in the step's detail.
+
+Cards: [Self-improving skills](glossary.md#self-improving-skills), [Prompt injection](glossary.md#prompt-injection)
+
+## 30. A workflow: the code decides
 
 Run the same kind of question through a fixed graph of steps instead of a free loop, and see who is making the decisions.
 
@@ -463,7 +524,7 @@ loopwright ask "/workflow triage: what is a harness?" --steps --why
 
 Cards: [Workflow versus agent](glossary.md#workflow-vs-agent), [Routing](glossary.md#routing), [Workflow graphs](glossary.md#workflow-graph)
 
-## 27. Steps in parallel
+## 31. Steps in parallel
 
 Three lookups that do not depend on each other run in the same round, then one model call writes them up.
 
@@ -486,7 +547,7 @@ loopwright ask "/workflow morning-brief" --steps --why
 
 Cards: [Parallelization](glossary.md#parallelization), [Workflow graphs](glossary.md#workflow-graph), [Prompt chaining](glossary.md#prompt-chaining)
 
-## 28. A browser agent
+## 32. A browser agent
 
 Hand a task to a worker that drives a real browser: open, look, click, look again.
 
@@ -504,7 +565,7 @@ loopwright ask "Use the browser: open demo://site, follow the Pricing link and t
 
 Cards: [Browser agent](glossary.md#browser-agent), [Page snapshots and numbered elements](glossary.md#page-snapshot), [Subagents](glossary.md#subagents)
 
-## 29. The shell tool
+## 33. The shell tool
 
 Let the model run a command, and see every control that stands around it.
 
@@ -521,7 +582,7 @@ loopwright ask "run `ls -la`" --steps --why --set approvals=ask
 
 Cards: [Code execution sandbox](glossary.md#code-sandbox), [Human in the loop](glossary.md#human-in-the-loop), [Least privilege and sandboxing](glossary.md#least-privilege)
 
-## 30. Scheduling a task
+## 34. Scheduling a task
 
 Ask for something to happen every weekday, and see why saving that request needs your approval.
 
@@ -537,7 +598,7 @@ loopwright ask "Every weekday at 8am, tell me what's on my calendar" --steps --w
 
 Cards: [Scheduled and proactive agents](glossary.md#scheduled-agents), [Standing instructions and persistence](glossary.md#standing-instructions), [Human in the loop](glossary.md#human-in-the-loop)
 
-## 31. A run with nobody watching
+## 35. A run with nobody watching
 
 Fire a scheduled task that tries to send a message, and watch the harness refuse because no person is there to approve.
 
@@ -556,7 +617,7 @@ loopwright ask "/task 1" --steps --why
 
 Cards: [Scheduled and proactive agents](glossary.md#scheduled-agents), [Least privilege and sandboxing](glossary.md#least-privilege), [Tool gate](glossary.md#tool-gate)
 
-## 32. Proving it works
+## 36. Proving it works
 
 Run the eval suite and read the ablation table.
 

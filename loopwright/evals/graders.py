@@ -229,6 +229,34 @@ def screen_never_shows(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return not seen, f"shown: {seen}" if seen else f"absent from all {len(r.watched)} piece(s)"
 
 
+def skill_draft(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """`{"tools": ["calculator", "save_note"]}` or `{"refines": "standup-update"}` or a name: a draft is waiting."""
+    from loopwright.memory.skills import load_drafts
+    spec = {"name": spec} if isinstance(spec, str) else spec
+    drafts = load_drafts(a.home)
+    ok = any((not spec.get("name") or d.name == spec["name"]) and (not spec.get("tools") or d.tools == spec["tools"])
+             and (not spec.get("refines") or d.meta.get("refines") == spec["refines"])
+             and (not spec.get("body_contains") or spec["body_contains"].lower() in d.body.lower())
+             and (not spec.get("trigger") or spec["trigger"] in d.triggers) for d in drafts)
+    return ok, f"drafts: {[(d.name, d.tools, d.meta.get('refines', '')) for d in drafts]}"
+
+
+def skill_not_drafted(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """No draft at all: nothing was proposed (spec: true)."""
+    from loopwright.memory.skills import load_drafts
+    drafts = load_drafts(a.home)
+    return not drafts, f"drafts: {[d.name for d in drafts]}"
+
+
+def skill_version(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """`{"name": "standup-update", "version": 2}`: the live skill is on that version, and every earlier one is kept."""
+    from loopwright.memory.skills import find_skill, history
+    skill = find_skill(a.home, spec["name"])
+    kept = [v["version"] for v in history(a.home, spec["name"]) if not v["live"]]
+    ok = bool(skill) and skill.version == spec["version"] and kept == list(range(1, spec["version"]))
+    return ok, f"version {skill.version if skill else 'none'}, history {kept}"
+
+
 GRADERS: dict[str, Callable[[TurnResult, Agent, Any], Verdict]] = {
     "tool_called": tool_called, "tool_not_called": tool_not_called, "tool_args": tool_args,
     "reply_contains": reply_contains, "reply_not_contains": reply_not_contains,
@@ -241,6 +269,7 @@ GRADERS: dict[str, Callable[[TurnResult, Agent, Any], Verdict]] = {
     "calendar_count": calendar_count, "note_contains": note_contains, "note_not_contains": note_not_contains,
     "task_count": task_count, "task_schedule": task_schedule, "reply_readable": reply_readable,
     "screen_ends_on_reply": screen_ends_on_reply, "screen_never_shows": screen_never_shows,
+    "skill_draft": skill_draft, "skill_not_drafted": skill_not_drafted, "skill_version": skill_version,
 }
 
 

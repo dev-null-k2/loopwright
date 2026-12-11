@@ -25,14 +25,16 @@ AI-native companies. Loops differ; ask your recruiter which rounds yours has.
 
 | Question | Where |
 |---|---|
-| When do you use a workflow, RAG, or an agent? | Lesson 26 runs a workflow where the code decides the path; card [Workflow or agent](glossary.md#workflow-vs-agent) |
+| When do you use a workflow, RAG, or an agent? | The lesson 'A workflow: the code decides' runs one where the code picks the path; card [Workflow or agent](glossary.md#workflow-vs-agent) |
 | Prompting, RAG or fine-tuning? | Card [Prompting vs RAG vs fine-tuning](glossary.md#customisation-options); scenario [The pilot is failing](interview-prep.md#customer-pushback) |
-| How do you evaluate an LLM system beyond "looks right"? | Lesson 32, the Evals tab, the Judge button under any reply, cards [Evals](glossary.md#evals), [Trajectory evals](glossary.md#trajectory-evals), [LLM as judge](glossary.md#llm-as-judge) |
-| How do you stop hallucination? | Lesson 13 (answers with checked citations), card [Hallucination](glossary.md#hallucination) |
-| How do you defend against prompt injection? | Lessons 16 and 17: the same attack with guardrails on and off |
-| How do you let an agent take a risky action safely? | Lessons 15 (approval) and 29 (the shell), card [Tool gate](glossary.md#tool-gate), scenario [A money action](interview-prep.md#high-impact-action) |
+| How do you evaluate an LLM system beyond "looks right"? | The lesson 'Proving it works', the Evals tab, the Judge button under any reply, cards [Evals](glossary.md#evals), [Trajectory evals](glossary.md#trajectory-evals), [LLM as judge](glossary.md#llm-as-judge) |
+| How do you stop hallucination? | The lesson 'Answering from documents' (answers with checked citations), card [Hallucination](glossary.md#hallucination) |
+| How do you defend against prompt injection? | The lessons 'A prompt injection, defended' and 'The same attack with guardrails off': one attack, guardrails on and off |
+| How do you let an agent take a risky action safely? | The lessons 'A human in the loop' and 'The shell tool', card [Tool gate](glossary.md#tool-gate), scenario [A money action](interview-prep.md#high-impact-action) |
 | What is your chunking strategy, and how do you justify it? | Cards [Chunking](glossary.md#chunking), [Hybrid search](glossary.md#hybrid-search), [Reranking](glossary.md#reranking); the retrieval table in the Evals tab is the justification: a number per ranker |
-| How would you design memory for an assistant? | Lessons 3 to 12, [memory.md](memory.md) (one fact followed from the sentence to the prompt), scenario [Add long-term memory](interview-prep.md#memory-design); the `no-memory` and `no-index` rows of the ablation table say what each part buys |
+| How would you design memory for an assistant? | The memory lessons, from 'Writing a memory' to 'Memory from another assistant', [memory.md](memory.md) (one fact followed from the sentence to the prompt), scenario [Add long-term memory](interview-prep.md#memory-design); the `no-memory` and `no-index` rows of the ablation table say what each part buys |
+| Should an agent improve itself? How would you make that safe? | The lessons 'A skill it wrote itself' and 'A web page cannot teach it', [skills.md](skills.md), card [Self-improving skills](glossary.md#self-improving-skills): drafts a person approves, versions, and no learning from untrusted content |
+| A customer is moving from another assistant. Can they keep what it remembered? | The lesson 'Memory from another assistant', card [Importing memory](glossary.md#memory-import): treat the old memory as untrusted input, run it through the write policy, preview, keep provenance |
 | How do you keep permissions when many people share one assistant? | Card [Multi-tenancy](glossary.md#multi-tenancy) (explained, not built here) |
 | What happens to the customer's data? | Card [Data boundaries](glossary.md#data-boundaries) (explained, not built here) |
 | How do you cut cost and latency? | Scenario "Cut latency and cost"; cards [Prompt caching](glossary.md#prompt-caching), [Semantic cache](glossary.md#semantic-cache), [Model gateway](glossary.md#model-gateway) |
@@ -42,7 +44,7 @@ AI-native companies. Loops differ; ask your recruiter which rounds yours has.
 
 **Week one: be able to explain every box.**
 
-1. Days 1 to 3: do all 32 lessons in order in the cockpit. After each, write it in your own words in the
+1. Days 1 to 3: do all 36 lessons in order in the cockpit. After each, write it in your own words in the
    **Explain it back** box under the lesson: what happened, and why that mechanism exists.
 2. Days 4 and 5: open the Lab and switch things off (memory, guardrails, retries). Predict what breaks before you
    send the message. The ablation table in the Evals tab shows the same thing as numbers.

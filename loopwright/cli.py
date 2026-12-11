@@ -9,7 +9,8 @@
     loopwright resume <id>     continue a turn that died, from its last checkpoint
     loopwright eval [--gate]   run the evals; with --gate, exit 1 if the release gate fails
     loopwright learn [term]    read a handbook card
-    loopwright memory          show what is stored
+    loopwright memory          show what is stored (import: bring memory in from another assistant)
+    loopwright skills          skills: drafts the agent wrote, versions, hubs, install and publish
     loopwright doctor          check which models can run here
     loopwright selftest        ask eight real questions through a provider and check what it did
     loopwright compare         the same eight questions through several models, side by side
@@ -433,17 +434,7 @@ def cmd_memory(args: argparse.Namespace) -> int:
             print(data)
         return 0
     if args.action == "import":
-        if not target:
-            print("Say which file: loopwright memory import <file.json>")
-            return 1
-        try:
-            added = store.import_memory(json.loads(Path(target).expanduser().read_text(encoding="utf-8")))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            print(f"Could not import: {exc}")
-            return 1
-        subj.mirror(store, agent.home)
-        print(f"Imported {added['facts']} fact(s) and {added['subjects']} subject(s); {added['skipped']} already there.")
-        return 0
+        return _memory_import(agent, args)
     if args.action == "files":
         written = subj.mirror(store, agent.home)
         print(f"Rewrote {len(written)} file(s) in {agent.home / 'memory'}")
@@ -476,9 +467,196 @@ def cmd_memory(args: argparse.Namespace) -> int:
     return 0
 
 
+def _memory_import(agent: Any, args: argparse.Namespace) -> int:
+    """loopwright memory import [path] [--from SOURCE] [--detect] [--yes]: a preview first, then your OK."""
+    from loopwright.memory import importers
+    source, target = args.source, args.target
+    if args.detect or not target:
+        found = importers.detect()
+        if not found:
+            print("No other assistant's memory found in the usual places:")
+            for spec in importers.SOURCES.values():
+                if spec["where"]:
+                    print(f"  {spec['label']:<16} {', '.join(spec['where'])}")
+            print("\nPoint at a file or folder instead: loopwright memory import <path> --from notes")
+            return 1
+        if not source:
+            for f in found:
+                print(f"  {f['source']:<12} {f['label']:<16} {len(f['files'])} file(s): {f['what']}")
+            if len(found) > 1:
+                print("\nSay which: loopwright memory import --from <source>")
+                return 1
+            source = found[0]["source"]
+        spot = next((f for f in found if f["source"] == source), None)
+        if not spot:
+            print(f"No {importers.SOURCES.get(source, {}).get('label', source)} memory found in its usual places.")
+            return 1
+        paths = [f["path"] for f in spot["files"]]
+    else:
+        paths = [target]
+        if not source:
+            source = "loopwright" if target.endswith(".json") else "notes"
+    if source not in importers.SOURCES:
+        print(f"Unknown source {source!r}. One of: {', '.join(importers.SOURCES)}")
+        return 1
+    try:
+        files = importers.read_paths(paths)
+        if not files:
+            print("Nothing readable there (Markdown, text or JSON).")
+            return 1
+        preview = importers.run(agent.home, agent.store, source, files, commit=False)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        print(f"Could not read it: {exc}")
+        return 1
+    label = importers.SOURCES[source]["label"]
+    print(f"\nFrom {label}: {len(files)} file(s). This is what the import would do (nothing is written yet):\n")
+    for row in preview["rows"]:
+        print(f"  {row['action']:<7} {row['text'][:72]:<72}  {row['file']}:{row['line']}")
+        if row["action"] in ("HOLD", "DROP"):
+            print(f"          {row['why'][:110]}")
+    c = preview["counts"]
+    print(f"\n  {c.get('ADD', 0) + c.get('UPDATE', 0)} to add, {c.get('HOLD', 0)} to hold for your review, {c.get('ALIAS', 0)} other names, "
+          f"{c.get('NOOP', 0)} already known, {c.get('DROP', 0)} refused" + (f", {preview['episodes']} dated note(s)" if preview["episodes"] else ""))
+    if not args.yes and input("\nImport these? [y/N] ").strip().lower() != "y":
+        print("Nothing was imported.")
+        return 1
+    report = importers.run(agent.home, agent.store, source, files, commit=True)
+    print(report.get("reply") or f"Imported: {report['counts']}")
+    if report.get("turn_id"):
+        print(f"Replay it step by step: loopwright replay {report['turn_id']}")
+    if report["counts"].get("HOLD"):
+        print("Review the held facts: loopwright memory review")
+    return 0
+
+
+def _print_skill(skill: dict[str, Any], body: bool = True) -> None:
+    print(f"\n{skill['name']}  (version {skill.get('version', 1)}): {skill['description']}")
+    print(f"Triggers: {', '.join(skill['triggers']) or '(none)'}" + (f"   Tools: {', '.join(skill['tools'])}" if skill.get("tools") else ""))
+    if skill.get("changes"):
+        print(f"Change: {skill['changes']}")
+    if body:
+        print("\n" + skill["body"][:1500] + ("\n..." if len(skill["body"]) > 1500 else ""))
+
+
+def _diff(old: str, new: str) -> None:
+    import difflib
+    for line in difflib.unified_diff(old.splitlines(), new.splitlines(), "now", "draft", lineterm="", n=1):
+        if not line.startswith(("---", "+++")):
+            print("  " + line)
+
+
 def cmd_skills(args: argparse.Namespace) -> int:
     from loopwright.memory import skills as sk
     home = home_dir()
+    name = args.url or ""
+    if args.action == "drafts":
+        drafts = [sk.draft_view(home, d) for d in sk.load_drafts(home)]
+        if not drafts:
+            print("No drafts. The agent proposes one after a turn that used several tools (Lab: skill_learning).")
+        for d in drafts:
+            _print_skill(d, body=not d["current"])
+            if d["current"]:
+                _diff(d["current"]["body"], d["body"])
+            print(f"  loopwright skills approve {d['name']}   or   loopwright skills discard {d['name']}")
+        return 0
+    if args.action in ("approve", "discard", "history", "show", "restore", "rm") and not name:
+        print(f"Say which skill: loopwright skills {args.action} <name>")
+        return 1
+    if args.action == "approve":
+        try:
+            path = sk.approve_draft(home, name)
+        except KeyError as exc:
+            print(exc.args[0])
+            return 1
+        print(f"Approved: {path.parent.name} is now version {sk.parse_skill(path).version} and loads when a message matches it.")
+        return 0
+    if args.action == "discard":
+        ok = sk.discard_draft(home, name)
+        print("Discarded." if ok else f"No draft called {name!r}.")
+        return 0 if ok else 1
+    if args.action == "rm":
+        ok = sk.delete_skill(home, name)
+        print("Deleted, with its history." if ok else f"No skill of yours called {name!r} (bundled skills can only be overridden).")
+        return 0 if ok else 1
+    if args.action == "show":
+        found = sk.find_skill(home, name)
+        if not found:
+            print(f"No skill called {name!r}.")
+            return 1
+        _print_skill(found.to_json(home))
+        return 0
+    if args.action == "history":
+        versions = sk.history(home, name)
+        if not versions:
+            print(f"No skill called {name!r}.")
+            return 1
+        for before, after in zip([None, *versions], versions, strict=False):
+            print(f"\nversion {after['version']}{' (live)' if after['live'] else ''}  {after.get('changes') or after.get('source', '')}")
+            if before:
+                _diff(before["body"], after["body"])
+        return 0
+    if args.action == "restore":
+        try:
+            path = sk.restore_version(home, name, int(args.version or 0))
+        except (KeyError, ValueError) as exc:
+            print(exc.args[0] if exc.args else exc)
+            return 1
+        print(f"Restored as version {sk.parse_skill(path).version}.")
+        return 0
+    if args.action == "hub":
+        sub_action, rest = (args.url or "list"), args.rest
+        if sub_action in ("add", "remove"):
+            if not rest:
+                print(f"Say which: loopwright skills hub {sub_action} <https address or folder>")
+                return 1
+            try:
+                listed = (sk.add_hub if sub_action == "add" else sk.remove_hub)(home, rest[0])
+            except ValueError as exc:
+                print(exc)
+                return 1
+            for h in listed:
+                print(f"  {h['id']:<40} {h['where']}")
+            return 0
+        if sub_action == "install":
+            if len(rest) < 2:
+                print("Say which: loopwright skills hub install <hub> <skill>   (the hub that ships with Loopwright is 'loopwright')")
+                return 1
+            try:
+                fetched = sk.hub_fetch(home, rest[0], rest[1])
+            except Exception as exc:
+                print(f"Could not fetch it: {exc}")
+                return 1
+            _print_skill(fetched, body=not fetched["current"])
+            if fetched["current"]:
+                print(f"\nYou have version {fetched['current']['version']}; the hub has {fetched['version']}:")
+                _diff(fetched["current"]["body"], fetched["body"])
+            for f in fetched["findings"]:
+                print(f"\n  WARNING: {f['label']}: {f['excerpt']}")
+            if not args.yes and input("\nInstall? [y/N] ").strip().lower() != "y":
+                print("Not installed.")
+                return 1
+            print(f"Installed to {sk.install_skill(home, fetched)}")
+            return 0
+        for hub in sk.hub_listing(home):
+            print(f"\n{hub.get('name') or hub['label']}  [{hub['id']}]" + (f"  error: {hub['error']}" if hub.get("error") else ""))
+            for row in hub["skills"]:
+                mark = "update" if row["update"] else "installed" if row["installed"] else "same name" if row["same_name"] else ""
+                print(f"  {row['name']:<24} v{row['version']:<3} {mark:<10} {row['description'][:70]}")
+        print("\nInstall one: loopwright skills hub install <hub> <skill>")
+        return 0
+    if args.action == "publish":
+        if not name or not args.rest:
+            print("Say which skill and where: loopwright skills publish <name> <hub folder> [--author NAME]")
+            return 1
+        try:
+            out = sk.publish_skill(home, name, Path(args.rest[0]), args.author)
+        except (KeyError, ValueError, OSError) as exc:
+            print(exc.args[0] if exc.args else exc)
+            return 1
+        print(f"Wrote {out['path']} and listed it in {out['index']}.")
+        for f in out["findings"]:
+            print(f"  note: {f['label']}: {f['excerpt']}")
+        return 0
     if args.action == "export":
         target = Path(args.to).expanduser()
         for row in sk.export_skills(home, target, overwrite=args.overwrite):
@@ -502,8 +680,15 @@ def cmd_skills(args: argparse.Namespace) -> int:
             return 1
         print(f"Installed to {sk.install_skill(home, fetched)}")
         return 0
+    stats = _agent().store.skill_stats()
     for skill in sk.load_skills(home):
-        print(f"  {skill.name:<28} {skill.description[:70]}")
+        used = stats.get(skill.name)
+        how = f"used {used['uses']}x, {used['bad']} bad" if used else ""
+        origin = skill.to_json(home)["source"]
+        print(f"  {skill.name:<26} v{skill.version:<3} {origin:<16} {how:<16} {skill.description[:60]}")
+    drafts = sk.load_drafts(home)
+    if drafts:
+        print(f"\n{len(drafts)} draft(s) waiting for your OK: loopwright skills drafts")
     return 0
 
 
@@ -921,12 +1106,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", nargs="?", default="show",
                    choices=["show", "subjects", "subject", "index", "review", "keep", "reject", "forget",
                             "export", "import", "files", "reset"])
-    p.add_argument("target", nargs="?", help="a fact id, a subject (name or alias) or a file, depending on the action")
+    p.add_argument("target", nargs="?", help="a fact id, a subject (name or alias), or a file or folder, depending on the action")
+    p.add_argument("--from", dest="source", default="", help="import: claude-code, codex, hermes, openclaw, notes, chatgpt, text or loopwright")
+    p.add_argument("--detect", action="store_true", help="import: look in other assistants' usual places")
+    p.add_argument("--yes", action="store_true", help="import without asking (the preview still prints)")
     p.set_defaults(fn=cmd_memory)
 
-    p = sub.add_parser("skills", help="list skills, export them to another agent, or install one from a URL")
-    p.add_argument("action", nargs="?", choices=["list", "export", "install"], default="list")
-    p.add_argument("url", nargs="?")
+    p = sub.add_parser("skills", help="skills: list, drafts the agent wrote, versions, hubs, install, publish, export")
+    p.add_argument("action", nargs="?", default="list",
+                   choices=["list", "show", "drafts", "approve", "discard", "history", "restore", "rm", "hub", "publish",
+                            "export", "install"])
+    p.add_argument("url", nargs="?", help="a skill name, a URL to install from, or for hub: list, add, remove or install")
+    p.add_argument("rest", nargs="*", help="hub add/remove: where; hub install: <hub> <skill>; publish: the hub folder")
+    p.add_argument("--version", type=int, help="restore: which version")
+    p.add_argument("--author", default="", help="publish: the name to list as its author")
     p.add_argument("--to", default="~/.claude/skills", help="where export writes (default: Claude Code's skills folder)")
     p.add_argument("--overwrite", action="store_true", help="replace a skill file someone edited there")
     p.add_argument("--yes", action="store_true", help="install without asking (the scan still prints)")

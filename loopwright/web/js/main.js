@@ -53,6 +53,7 @@ const LAB = [
   ["max_tool_calls", "Tool call budget", "The gate refuses calls past this number.", "number"],
   ["context_budget", "Context budget (tokens)", "History is compacted past 60% of this. Lower it to trigger compaction sooner.", "number"],
   ["consolidate_every", "Consolidate every N messages", "How often the background memory write runs.", "number"],
+  ["skill_learning", "Learn skills from turns", "On: after a turn that used several tools, the agent writes the steps up as a skill, and improves skills that stumbled. Each one waits in Memory, Skills as a draft until you approve it.", "bool"],
   ["chaos_model_failures", "Fail the first N model calls", "Watch retries with backoff, then the fallback model.", "number"],
   ["chaos_tool_failures", "Fail the first N tool calls", "Reads are retried by the harness; writes go back to the model.", "number"],
   ["chaos_text_numbers", "Sloppy tool arguments", "On makes the model send numbers as text (\"5\" for 5), as small models often do. The tool gate repairs what is unambiguous and refuses the rest.", "bool"],
@@ -402,6 +403,10 @@ function trailRows(events) {
     else if (e.kind === "memory.cue") add("memory", "warn", `Checked before ${(d.cues || []).join(", ")}`, (d.facts || []).map((f) => f.text).join("; "));
     else if (e.kind === "memory.search" && d.hits?.length) add("memory", "", "Recalled", d.hits.map((x) => x.text).join("; "));
     else if (e.kind === "skills.match" && d.loaded?.length) add("skill", "", "Loaded a skill", d.loaded.map((x) => x.name).join(", "));
+    else if (e.kind === "skill.propose") add("skill", e.status === "ok" ? "" : "warn", e.status === "ok" ? "Wrote a skill draft" : "No skill learned",
+      e.status === "ok" ? `${d.name}: ${d.description} Waiting for your OK in Memory, Skills.` : e.title);
+    else if (e.kind === "skill.refine") add("skill", "", `Drafted version ${d.version} of ${d.name}`, `${d.changes}. Waiting for your OK in Memory, Skills.`);
+    else if (e.kind === "skills.create") add("skill", "", d.version > 1 ? `Updated the skill ${d.name}` : `Saved the skill ${d.name}`, d.version > 1 ? `now version ${d.version}; version ${d.version - 1} is kept in its history` : "you taught it, so it is live right away");
     else if (e.kind === "plan.made") add("plan", "", "Planned first", d.plan.replace(/\n/g, " "));
     else if (e.kind === "tool.run") add("tool", "", d.tool, oneLine(d.output), { args: d.args, output: d.output });
     else if (e.kind === "tool.error") add("tool", "bad", d.tool, `failed: ${d.error}`, { args: d.args ?? {}, output: d.error });
@@ -572,12 +577,21 @@ function feedbackButtons(m) {
   if (api.static || !id) return listen ? h("span", { class: "fb" }, listen) : null;
   const judge = judgeTurn(m, currentProvider, () => m.render());
   if (api.space !== "main") return h("span", { class: "fb" }, listen, judge);
-  const rate = async (rating) => { await api.feedback(id, rating); m.rated = rating; m.render(); };
+  const rate = async (rating, note = "") => {
+    const r = await api.feedback(id, rating, note).catch(() => ({}));
+    m.rated = rating; m.why = rating === "down" && !note; m.fbDrafts = r.drafts || []; m.render();
+  };
+  const usedSkill = m.events?.some((e) => e.kind === "skills.match" && e.span === "main" && e.data?.loaded?.length);
+  const why = h("input", { placeholder: usedSkill ? "What was wrong? A skill this turn used gets your note as a draft fix." : "What was wrong? (optional)", "aria-label": "What was wrong" });
   return h("span", { class: "fb" }, listen, judge,
     h("button", { class: m.rated === "up" ? "on" : "", title: "This answer was good", "aria-label": "Good answer", onclick: () => rate("up") }, "Good"),
     h("button", { class: m.rated === "down" ? "on" : "", title: "This answer was wrong or unhelpful", "aria-label": "Bad answer", onclick: () => rate("down") }, "Bad"),
     h("button", { title: "Save this run as an eval case, so a later change cannot quietly break it",
-      onclick: async () => { await api.saveCase(id); m.saved = true; m.render(); } }, m.saved ? "Saved as eval case" : "Save as eval case"));
+      onclick: async () => { await api.saveCase(id); m.saved = true; m.render(); } }, m.saved ? "Saved as eval case" : "Save as eval case"),
+    m.why ? h("form", { class: "fb-why", onsubmit: (e) => { e.preventDefault(); if (why.value.trim()) rate("down", why.value.trim()); } },
+      why, h("button", { type: "submit" }, "Send")) : null,
+    m.fbDrafts?.length ? h("span", { class: "hint" }, m.fbDrafts.map((d) => `Drafted version ${d.version} of ${d.name} from your note. `),
+      h("a", { href: "#memory/:skills" }, "Review it in Memory, Skills")) : null);
 }
 
 function reveal(m) {
@@ -693,7 +707,7 @@ function drawLessons() {
       open ? h("div", { class: "inside" },
         h("p", {}, lesson.goal),
         lesson.open
-          ? h("button", { class: "run", onclick: () => { markDone(lesson.id); location.hash = `#${lesson.open}`; } }, "Open the Evals tab")
+          ? h("button", { class: "run", onclick: () => { markDone(lesson.id); location.hash = `#${lesson.open}`; } }, lesson.open_label || "Open the Evals tab")
           : h("button", { class: "run", disabled: busy || (lesson.needs === "browser" && !health.browser), onclick: () => runLesson(lesson) }, ran ? "Run it again" : "Run this lesson"),
         lesson.needs === "browser" && !health.browser ? h("p", { class: "hint", style: "margin-top:6px" }, "This lesson drives a real browser and found none here. Install Chrome, Chromium, Edge or Brave, or set LOOPWRIGHT_CHROME.") : null,
         lesson.prompt ? h("p", { class: "hint", style: "margin-top:6px" }, `It sends: "${lesson.prompt}"`) : null,

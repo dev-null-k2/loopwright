@@ -2,6 +2,9 @@
 name: web-research
 description: Answer a question that needs current information by searching the web and citing sources.
 triggers: search the web, search online, search for, look up, google, latest news, latest on, find articles, find news
+tools: web_search, fetch_url
+version: 1
+source: bundled
 ---
 When the answer depends on something recent or on a fact you cannot verify from memory or the handbook:
 

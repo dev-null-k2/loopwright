@@ -53,6 +53,7 @@ class Options:
     gate: str = "rules"             # rules | model | always | never
     memory_index: bool = True       # the one-line-per-subject index in every prompt, and open_memory (ablation)
     consolidate_every: int = 3      # background write after N user messages
+    skill_learning: bool = True     # propose a skill (a draft you approve) after a multi-step turn, and improve used ones
     embedder: str = "hash"          # hash | auto | ollama:<model> | openai:<model>  (memory/embedders.py)
     rerank: str = "off"             # off | model | endpoint: a second look at the knowledge-base results
     # ---- context

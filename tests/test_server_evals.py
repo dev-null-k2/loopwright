@@ -315,6 +315,10 @@ def test_a_phone_on_the_network_needs_the_access_key(tmp_path, monkeypatch):
 
 def test_lessons_are_named_by_title_in_text_never_by_number():
     """Lessons are renumbered whenever one is added, so text that says "lesson 10" goes stale silently."""
-    sources = [*(PACKAGE_DIR / "learn").glob("*.toml"), PACKAGE_DIR / "workshop" / "exercises.toml"]
+    root = PACKAGE_DIR.parent
+    generated = {"lessons.md", "glossary.md", "events.md", "interview-prep.md"}
+    sources = [*(PACKAGE_DIR / "learn").glob("*.toml"), PACKAGE_DIR / "workshop" / "exercises.toml",
+               *(PACKAGE_DIR / "evals" / "datasets").glob("*.jsonl"), *(PACKAGE_DIR / "web" / "js").glob("*.js"),
+               root / "README.md", *(p for p in (root / "docs").glob("*.md") if p.name not in generated)]
     stale = [(path.name, m.group(0)) for path in sources for m in re.finditer(r"\b[Ll]essons? \d+", path.read_text(encoding="utf-8"))]
     assert not stale, stale

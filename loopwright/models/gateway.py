@@ -217,7 +217,7 @@ class ModelGateway:
             return None
         return lambda prompt: self.call("You are a precise assistant. Follow the format exactly.",
                                         [{"role": "user", "content": prompt}], [], purpose=purpose,
-                                        src="gate" if purpose == "gate" else "consolidate" if purpose == "extract" else "critic",
+                                        src={"gate": "gate", "extract": "consolidate", "skill": "procedural"}.get(purpose, "critic"),
                                         max_tokens=600).text
 
     def _streamer(self, provider: Provider, purpose: str, iteration: int, rec: Recorder) -> Streamer | None:

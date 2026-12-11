@@ -126,6 +126,13 @@ function closestRun(message) {
 }
 
 const post = (url, body) => getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+// For actions whose refusal is worth reading: a 4xx comes back as {error}, not as a thrown status code.
+const soft = async (url, body) => {
+  try {
+    const response = await request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return await response.json();
+  } catch (error) { return { error: error.message }; }
+};
 
 export const api = {
   static: false,
@@ -233,7 +240,6 @@ export const api = {
   updateSubject(id, change) { return post(`api/memory/subjects/${encodeURIComponent(id)}`, { ...change, space: this.space }); },
   forgetSubject(id) { return getJSON(`api/memory/subjects/${encodeURIComponent(id)}${this.q()}`, { method: "DELETE" }); },
   memoryExport() { return getJSON(`api/memory/export${this.q()}`); },
-  memoryImport(data) { return post("api/memory/import", { data, space: this.space }); },
 
   // the Data tab: the agent's own SQLite file, read-only
   dataTables() { return getJSON(`api/data/tables${this.q()}`); },
@@ -249,6 +255,28 @@ export const api = {
   },
   skillInstall(skill) { return post("api/skills/install", { skill, space: this.space }); },
   skillExport(to, overwrite = false) { return post("api/skills/export", { to, overwrite, space: this.space }); },
+
+  // skills the agent wrote (drafts), their versions, and shared hubs
+  async skills() {
+    if (demo) return { skills: demo.memory.skills, drafts: demo.skillDrafts || [], hubs: [], learning: true };
+    return getJSON(`api/skills${this.q()}`);
+  },
+  async skillHistory(name) { return demo ? { versions: [] } : getJSON(`api/skills/history/${encodeURIComponent(name)}${this.q()}`); },
+  approveDraft(name, edits = null) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/approve`, { edits, space: this.space }); },
+  discardDraft(name) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/discard`, { space: this.space }); },
+  restoreSkill(name, version) { return soft(`api/skills/restore/${encodeURIComponent(name)}`, { version, space: this.space }); },
+  async skillHub() { return demo ? demo.hub || { hubs: [] } : getJSON(`api/skills/hub${this.q()}`); },
+  hubFetch(hub, name) { return soft("api/skills/hub/fetch", { hub, name, space: this.space }); },
+  hubAdd(where) { return soft("api/skills/hub/add", { where, space: this.space }); },
+  hubRemove(where) { return soft("api/skills/hub/remove", { where, space: this.space }); },
+  skillPublish(name, folder, author) { return soft("api/skills/publish", { name, folder, author, space: this.space }); },
+
+  // memory from other assistants: where it was found, then a preview, then the import
+  async importSources() { return demo ? { sources: demo.importSources || [], found: [] } : getJSON(`api/memory/import/sources${this.q()}`); },
+  importRun(payload, commit) {
+    if (demo) return Promise.resolve(demo.importExample ? { ...demo.importExample, recorded: true } : { error: "The recorded demo cannot read files." });
+    return soft("api/memory/import", { ...payload, commit, space: this.space });
+  },
 
   // practice: flashcards, explain it back, mock rounds, and a judge for one turn
   async learning() { return demo ? null : getJSON("api/learning"); },

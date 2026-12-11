@@ -25,6 +25,8 @@ from loopwright.evals.runner import run_all
 from loopwright.events import read_trace
 from loopwright.harness import Agent
 from loopwright.learn import load_concepts, load_lessons
+from loopwright.memory import importers
+from loopwright.memory import skills as sk
 from loopwright.server import App, handbook
 from loopwright.tools.browser import find_chrome
 
@@ -63,6 +65,11 @@ BROWSER_PROMPTS = [
     "In the browser, open demo://site and search for offline search",
 ]
 COMPARE = ["scripted", "scripted+pattern=plan", "scripted+guardrails=false"]
+IMPORT_EXAMPLE = {        # what Hermes Agent keeps in ~/.hermes/memories/, entries separated by §
+    "USER.md": "Name: Sam\n§\nLives in Austin\n§\nPrefers concise answers with code first\n§\nProbably vegetarian\n",
+    "MEMORY.md": "My colleague Priya (PK) prefers async updates over meetings\n§\nThe Atlas migration ships on April 2\n"
+                 "§\nCard on file: 4111 1111 1111 1111\n",
+}
 
 
 def record(agent: Agent, prompt: str, session: str, options: dict, **tags) -> dict:
@@ -119,7 +126,14 @@ def main() -> None:
     traces = [*runs, *eval_traces.values(), *compare_traces.values()]
     made_by = {e["code"].split(":")[0] for t in traces for e in t["events"] if e.get("code")}
     files = sorted({c["file"] for c in load_concepts()} | made_by)
+    # Memory, Skills and Memory, Import in the demo: the drafts the recorded runs produced, the bundled hub, and a
+    # recorded import preview (made the same way the cockpit makes one, against a scratch copy)
+    hub = [{**h, "where": "loopwright/hub"} for h in sk.hub_listing(app.home)]
+    sample = Agent(home=work / "import-example", now=lambda: NOW)
+    example = importers.run(sample.home, sample.store, "hermes", list(IMPORT_EXAMPLE.items()))
     data = {
+        "skillDrafts": app.skills()["drafts"], "hub": {"hubs": hub},
+        "importSources": [{"id": k, **v} for k, v in importers.SOURCES.items()], "importExample": example,
         "health": {"version": __version__, "static": True, "default_provider": "scripted", "options": Options().to_dict(),
                    "providers": {"scripted": {"ok": True, "note": "recorded runs"}}, "home": "~/.loopwright", "counts": {},
                    "browser": True},

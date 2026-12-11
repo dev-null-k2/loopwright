@@ -362,7 +362,7 @@ def test_skills_learning_and_judge_endpoints(srv, monkeypatch, tmp_path):
     app, call, chat = srv
     assert call("/api/skills/fetch", {"url": "http://example.com/SKILL.md"})[0] == 400
     fetched = sk.fetch_skill("https://example.com/SKILL.md", opener=_opener(SKILL)[0])
-    assert call("/api/skills/install", {"skill": fetched})[1] == {"ok": True, "name": "weekly-review"}
+    assert call("/api/skills/install", {"skill": fetched})[1] == {"ok": True, "name": "weekly-review", "version": 1}
     assert call("/api/skills/install", {"skill": {"name": "x"}})[0] == 400
     exported = call("/api/skills/export", {"to": str(tmp_path / "out")})[1]
     assert any(r["name"] == "weekly-review" and r["status"] == "written" for r in exported["skills"])
@@ -407,7 +407,7 @@ def test_memory_and_skills_from_the_command_line(tmp_path, monkeypatch, capsys):
     out = tmp_path / "memory.json"
     assert cli.main(["memory", "export", str(out)]) == 0 and json.loads(out.read_text())["format"] == "loopwright-memory"
     assert cli.main(["memory", "forget", "AK"]) == 0 and "Forgot everything about Alex" in capsys.readouterr().out
-    assert cli.main(["memory", "import", str(out)]) == 0 and "Imported 3 fact(s)" in capsys.readouterr().out
+    assert cli.main(["memory", "import", str(out), "--yes"]) == 0 and "Imported 3 fact(s)" in capsys.readouterr().out
     assert cli.main(["memory", "keep"]) == 1
     sk.save_skill(tmp_path / "home", "weekly-review", "Run a weekly review.", ["weekly review"], "1. List.")
     assert cli.main(["skills", "export", "--to", str(tmp_path / "cc")]) == 0

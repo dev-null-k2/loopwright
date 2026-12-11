@@ -1,0 +1,87 @@
+{
+  "format": "loopwright-skills-hub",
+  "name": "Loopwright hub",
+  "description": "Skills written for Loopwright, in the open SKILL.md format. Install one, read it first, change it to suit you.",
+  "skills": [
+    {
+      "name": "bug-report",
+      "description": "Write a bug report someone else can act on: steps, expected, actual, environment, evidence.",
+      "version": 1,
+      "author": "Loopwright",
+      "triggers": [
+        "bug report",
+        "file a bug",
+        "report a bug",
+        "write up this bug",
+        "issue for"
+      ],
+      "path": "skills/bug-report/SKILL.md"
+    },
+    {
+      "name": "design-answer",
+      "description": "Structure a system-design answer the way interviewers listen for it: clarify, shape, design, failure, measure.",
+      "version": 1,
+      "author": "Loopwright",
+      "triggers": [
+        "system design",
+        "design a",
+        "how would you design",
+        "architect"
+      ],
+      "path": "skills/design-answer/SKILL.md"
+    },
+    {
+      "name": "interview-debrief",
+      "description": "After a practice or real interview, write a short debrief that turns it into the next thing to practise.",
+      "version": 1,
+      "author": "Loopwright",
+      "triggers": [
+        "debrief",
+        "how did my interview go",
+        "interview went",
+        "after my interview"
+      ],
+      "path": "skills/interview-debrief/SKILL.md"
+    },
+    {
+      "name": "meeting-notes",
+      "description": "Turn rough meeting notes into decisions, actions with owners and dates, and open questions, then save them.",
+      "version": 1,
+      "author": "Loopwright",
+      "triggers": [
+        "meeting notes",
+        "minutes",
+        "tidy these notes",
+        "clean up my notes",
+        "action items"
+      ],
+      "path": "skills/meeting-notes/SKILL.md"
+    },
+    {
+      "name": "standup-update",
+      "description": "Write a daily standup update as three short bullets: done, doing, blocked.",
+      "version": 1,
+      "author": "Loopwright",
+      "triggers": [
+        "standup",
+        "stand-up",
+        "daily update",
+        "status update"
+      ],
+      "path": "skills/standup-update/SKILL.md"
+    },
+    {
+      "name": "weekly-review",
+      "description": "Look back over the week and ahead to the next: what happened, what is open, what to protect time for.",
+      "version": 1,
+      "author": "Loopwright",
+      "triggers": [
+        "weekly review",
+        "week in review",
+        "review my week",
+        "plan next week"
+      ],
+      "path": "skills/weekly-review/SKILL.md"
+    }
+  ]
+}

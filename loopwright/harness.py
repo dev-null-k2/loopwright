@@ -491,6 +491,9 @@ class Agent:
                              "and nothing was half-written: the exchanges stay unconsolidated, so the next pass reads "
                              "them again.", src="working", status="error", data={"error": f"{type(exc).__name__}: {exc}"})
                 t.written = done.get("ADD", 0) + done.get("UPDATE", 0) if done.get("ran") else 0
+            # 14b ---- procedural memory learns: a draft skill from a multi-step job, a better version of a used one
+            if t.options.skill_learning and not rec.find("workflow.start"):
+                self._learn_skills(t)
         t.written += sum(1 for e in rec.find("memory.write") if e.data.get("action") in ("ADD", "UPDATE"))
         changed = [e for e in rec.events if (e.kind in ("memory.write", "consolidate.resolve")
                                              and e.data.get("action") in ("ADD", "UPDATE", "HOLD", "ALIAS"))
@@ -515,6 +518,8 @@ class Agent:
                          src="semantic", data={"files": mine, "all": files, "folder": str(self.home / "memory")})
         # 15 ---- score, receipt, trace
         checks = self._online_checks(t)
+        for name in self._loaded_skills(t):          # how each skill does when used: shown on its card
+            self.store.log_skill_use(name, rec.turn_id, t.ok and all(c["pass"] for c in checks))
         rec.emit("evals.online", "evals", f"Turn checks: {sum(c['pass'] for c in checks)}/{len(checks)} passed",
                  "Online evals: cheap deterministic checks run on every real turn, not just on a test set. "
                  "They are how regressions are noticed in production before a user reports one.",
@@ -546,6 +551,25 @@ class Agent:
         return TurnResult(rec.turn_id, t.reply, t.ok, list(rec.events), rcpt, checks, list(t.state.log), str(path))
 
     # ================================================================ helpers
+    @staticmethod
+    def _loaded_skills(t: _Turn) -> list[str]:
+        return [s["name"] for e in t.rec.find("skills.match") if e.span == "main" for s in e.data.get("loaded", [])]
+
+    def _learn_skills(self, t: _Turn) -> None:
+        """After the reply: is what just happened a procedure worth keeping, or a fix for a skill that was used?
+        Anything proposed is a draft until a person approves it (loopwright/memory/skill_learning.py)."""
+        from loopwright.memory import skill_learning
+        schemas = {name: self.registry.get(name).parameters for name in self.registry.names()}
+        try:
+            skill_learning.learn(self.home, t.rec, message=t.message, reply=t.reply, tool_log=t.state.log,
+                                 tainted=t.state.tainted, taint_sources=t.state.taint_sources,
+                                 loaded=self._loaded_skills(t), schemas=schemas, small_model=t.gateway.small("skill"))
+        except Exception as exc:                     # like consolidation: the reply is sent, a failure here costs nothing
+            t.rec.emit("skill.propose", "procedural", f"Skill learning failed: {type(exc).__name__}",
+                       f"Looking for a skill to propose raised {type(exc).__name__}: {exc}. The reply was already sent and "
+                       "no skill or draft was changed.", src="procedural", status="error",
+                       data={"error": f"{type(exc).__name__}: {exc}"})
+
     def _spawn(self, t: _Turn, task: str, n: int) -> dict[str, Any]:
         """Run one research worker: same loop, fresh context, read-only tools."""
         return {"task": task, **self._work(t, system=ctx_mod.SUBAGENT_SYSTEM, task=task,

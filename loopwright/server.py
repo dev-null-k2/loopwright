@@ -67,6 +67,8 @@ from loopwright.events import STAGES, list_traces, read_trace, trace_dir
 from loopwright.gateways.chat import CHANNELS
 from loopwright.harness import Agent
 from loopwright.learn import PILLARS, coach, load_concepts, load_interview, load_lessons
+from loopwright.memory import importers, skill_learning
+from loopwright.memory import skills as sk
 from loopwright.memory import subjects as subj
 from loopwright.memory.skills import delete_skill, export_skills, fetch_skill, install_skill, load_skills, save_skill
 from loopwright.models import pricing
@@ -243,11 +245,46 @@ class App:
                 "folder": str(self.home / "memory"),
                 "facts": store.facts(include_superseded=True, include_pending=True), "episodes": store.episodes(),
                 "events": store.events(), "notes": store.notes(), "outbox": store.outbox(),
-                "skills": [{"name": s.name, "description": s.description, "triggers": s.triggers, "body": s.body,
-                            "yours": str(self.home) in s.path} for s in load_skills(self.home)],
+                "skills": self.skills()["skills"], "drafts": len(sk.load_drafts(self.home)),
                 "identity": load_identity(self.home), "identity_is_custom": (self.home / "IDENTITY.md").is_file(),
                 "pending": store.pending_consolidation(),
                 "counts": store.counts(), "db": str(store.path)}
+
+    # ---- skills: the live ones with how they have done, the drafts waiting for you, and the hubs
+    def skills(self) -> dict[str, Any]:
+        stats = self.agent.store.skill_stats()
+        blank = {"uses": 0, "ok": 0, "failed": 0, "good": 0, "bad": 0, "last": 0.0, "last_turn": "", "needs_a_look": False}
+        live = [{**s.to_json(self.home), "stats": stats.get(s.name, blank),
+                 "versions": len(list((self.home / "skills" / s.name / "history").glob("v*.md")))}
+                for s in load_skills(self.home)]
+        return {"skills": live, "drafts": [sk.draft_view(self.home, d) for d in sk.load_drafts(self.home)],
+                "hubs": sk.hubs(self.home), "learning": True}
+
+    def import_files(self, body: dict[str, Any]) -> tuple[str, list[tuple[str, str]]]:
+        """What to import: files sent from the page, text pasted into it, or the files found in a source's default
+        places on this computer (only those places: the page cannot name any other path)."""
+        source = str(body.get("source", ""))
+        if source not in importers.SOURCES:
+            raise ValueError(f"pick a source: {', '.join(importers.SOURCES)}")
+        if body.get("data") is not None and source == "loopwright":
+            return source, [("export.json", json.dumps(body["data"]))]
+        if body.get("detected"):
+            found = next((f for f in importers.detect() if f["source"] == source), None)
+            if not found:
+                raise ValueError(f"no {importers.SOURCES[source]['label']} memory found in its usual places")
+            return source, importers.read_paths([f["path"] for f in found["files"]])
+        files, total = [], 0
+        for item in body.get("files") or []:
+            name, text = str(item.get("name", "pasted.txt"))[:200], str(item.get("text", ""))
+            total += len(text)
+            if total > importers.MAX_BYTES or len(files) >= importers.MAX_FILES:
+                raise ValueError(f"more than {importers.MAX_FILES} files or {importers.MAX_BYTES // 1_000_000} MB")
+            files.append((name, text))
+        if str(body.get("text", "")).strip():
+            files.append(("pasted.txt", str(body["text"])))
+        if not files:
+            raise ValueError("nothing to import: choose files, paste text, or use what was found on this computer")
+        return source, files
 
     def subject_page(self, subject_id: str) -> dict[str, Any] | None:
         """One subject with everything about it: its facts and their history, the turns that used each, its file."""
@@ -274,7 +311,7 @@ class App:
                     pass
         for f in facts:
             f["turns"] = sum(1 for u in uses if u["fact_id"] == f["id"])
-            f["from_turn"] = f["source"].split(":", 1)[1] if ":" in f["source"] and f["source"].split(":", 1)[0] in ("remember", "consolidation") else ""
+            f["from_turn"] = f["source"].split(":", 1)[1] if ":" in f["source"] and f["source"].split(":", 1)[0] in ("remember", "consolidation", "import") else ""
         info = next((c for c in subj.catalog(store) if c["id"] == subject_id), {**row, "facts": 0, "pending": 0, "cues": [], "summary": ""})
         return {"subject": info, "facts": facts, "turns": sorted(turns.values(), key=lambda t: -t["at"])[:50],
                 "file": subj.file_for(row), "text": subj.render(store, row), "names": subj.names_of(row)}
@@ -605,6 +642,15 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 return self._json(page) if page else self._json({"error": "no such subject"}, 404)
             if path == "/api/memory/export":
                 return self._json(app.agent.store.export_memory())
+            if path == "/api/memory/import/sources":
+                return self._json({"sources": [{"id": k, **v} for k, v in importers.SOURCES.items()],
+                                   "found": importers.detect()})
+            if path == "/api/skills":
+                return self._json(app.skills())
+            if path == "/api/skills/hub":
+                return self._json({"hubs": sk.hub_listing(app.home)})
+            if path.startswith("/api/skills/history/"):
+                return self._json({"versions": sk.history(app.home, path.rsplit("/", 1)[1])})
             if path == "/api/data/tables":
                 return self._json(app.data_tables())
             if path == "/api/learning":
@@ -727,8 +773,16 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                     return self._json({"error": str(exc)}, 400)
                 return self._json({"error": "unknown action"}, 404)
             if path == "/api/feedback":
-                return self._json({"ok": True, "feedback": eval_mine.add_feedback(app.home, str(body.get("turn_id", "")),
-                                                                                  str(body.get("rating", "")), str(body.get("note", "")))})
+                turn_id, rating, note = str(body.get("turn_id", "")), str(body.get("rating", "")), str(body.get("note", ""))
+                saved = eval_mine.add_feedback(app.home, turn_id, rating, note)
+                used = app.agent.store.rate_skill_uses(turn_id, rating)     # counts on the card of every skill the turn used
+                drafts: list[dict[str, Any]] = []
+                file = trace_dir(app.home) / ("".join(ch for ch in turn_id if ch.isalnum() or ch == "-") + ".jsonl")
+                if rating == "down" and note.strip() and used and file.is_file():
+                    trace = read_trace(file)
+                    if trace["turn"].get("options", {}).get("skill_learning", True):   # the turn's own Lab setting
+                        drafts = skill_learning.refine_from_feedback(app.home, trace, note, app.side_model()[0])
+                return self._json({"ok": True, "feedback": saved, "skills": used, "drafts": drafts})
             if path == "/api/evals/mine":
                 name = "".join(ch for ch in str(body.get("turn_id", "")) if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
@@ -790,12 +844,17 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 app.changed_memory()
                 return self._json({"ok": ok}, 200 if ok else 404)
             if path == "/api/memory/import":
+                # {source, files: [{name, text}] | text | detected: true | data, commit}. Without commit it is a
+                # preview: the real decisions, made on a scratch copy of memory.
+                body.setdefault("source", "loopwright" if "data" in body else "")
                 try:
-                    added = app.agent.store.import_memory(body.get("data") or {})
-                except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                    source, files = app.import_files(body)
+                    report = importers.run(app.home, app.agent.store, source, files, commit=bool(body.get("commit", "data" in body)))
+                except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
                     return self._json({"error": str(exc)}, 400)
-                app.changed_memory()
-                return self._json({"ok": True, **added})
+                if report["commit"]:
+                    app.changed_memory()
+                return self._json({"ok": True, **report, **report.get("merged", {})})
             if path == "/api/data/query":
                 try:
                     return self._json(app.data_query(str(body.get("sql", ""))))
@@ -811,7 +870,44 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                     saved = install_skill(app.home, body.get("skill") or {})
                 except (ValueError, KeyError) as exc:
                     return self._json({"error": str(exc)}, 400)
-                return self._json({"ok": True, "name": saved.parent.name})
+                return self._json({"ok": True, "name": saved.parent.name, "version": sk.parse_skill(saved).version})
+            if path.startswith("/api/skills/drafts/"):
+                _, _, _, _, name, action = (path.split("/") + [""])[:6]
+                try:
+                    if action == "approve":
+                        saved = sk.approve_draft(app.home, name, body.get("edits") or None)
+                        return self._json({"ok": True, "name": saved.parent.name, "version": sk.parse_skill(saved).version})
+                    if action == "discard":
+                        return self._json({"ok": sk.discard_draft(app.home, name)})
+                except KeyError as exc:
+                    return self._json({"error": str(exc.args[0])}, 404)
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"error": "approve or discard"}, 404)
+            if path.startswith("/api/skills/restore/"):
+                try:
+                    saved = sk.restore_version(app.home, path.rsplit("/", 1)[1], int(body.get("version", 0)))
+                except (KeyError, ValueError) as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"ok": True, "version": sk.parse_skill(saved).version})
+            if path in ("/api/skills/hub/add", "/api/skills/hub/remove"):
+                try:
+                    listed = (sk.add_hub if path.endswith("add") else sk.remove_hub)(app.home, str(body.get("where", "")))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"ok": True, "hubs": listed})
+            if path == "/api/skills/hub/fetch":
+                try:
+                    return self._json(sk.hub_fetch(app.home, str(body.get("hub", "")), str(body.get("name", ""))))
+                except Exception as exc:        # an unreachable hub, a missing skill, a bad file: all said plainly
+                    return self._json({"error": f"{exc}"}, 400)
+            if path == "/api/skills/publish":
+                try:
+                    return self._json({"ok": True, **sk.publish_skill(app.home, str(body.get("name", "")),
+                                                                       Path(str(body.get("folder", ""))).expanduser(),
+                                                                       str(body.get("author", "")))})
+                except (KeyError, ValueError, OSError) as exc:
+                    return self._json({"error": str(exc)}, 400)
             if path == "/api/skills/export":
                 target = Path(str(body.get("to") or "~/.claude/skills")).expanduser()
                 return self._json({"ok": True, "to": str(target), "skills": export_skills(app.home, target, overwrite=bool(body.get("overwrite")))})
@@ -876,6 +972,8 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 ok = remove_mcp_server(app.home, path.rsplit("/", 1)[1])
                 app.agent.load_extensions()
                 return self._json({"ok": ok})
+            if path.startswith("/api/skills/drafts/"):
+                return self._json({"ok": sk.discard_draft(app.home, path.rsplit("/", 1)[1])})
             if path.startswith("/api/skills/"):
                 return self._json({"ok": delete_skill(app.home, path.rsplit("/", 1)[1])})
             if path.startswith("/api/tasks/"):

@@ -583,19 +583,48 @@ def cmd_skills(args: argparse.Namespace) -> int:
             _print_skill(d, body=not d["current"])
             if d["current"]:
                 _diff(d["current"]["body"], d["body"])
-            print(f"  loopwright skills approve {d['name']}   or   loopwright skills discard {d['name']}")
+            for f in d["risk"]["findings"]:
+                print(f"  ! {f['level']}: {f['label']}" + (f" ({f['excerpt']})" if f.get("excerpt") else ""))
+            print(f"  loopwright skills test {d['name']}   then   loopwright skills approve {d['name']}"
+                  + (" --yes" if d["risk"]["level"] == "high" else "") + f"   or   loopwright skills discard {d['name']}")
+        for q in sk.load_quarantined(home):
+            print(f"\nQuarantined: {q.name}. Release it with: loopwright skills release {q.name}")
         return 0
-    if args.action in ("approve", "discard", "history", "show", "restore", "rm") and not name:
+    if args.action in ("approve", "discard", "history", "show", "restore", "rm", "test", "release") and not name:
         print(f"Say which skill: loopwright skills {args.action} <name>")
         return 1
     if args.action == "approve":
         try:
-            path = sk.approve_draft(home, name)
+            path = sk.approve_draft(home, name, confirm_risk=args.yes)
         except KeyError as exc:
             print(exc.args[0])
             return 1
+        except PermissionError as exc:
+            print(f"{exc}: loopwright skills approve {name} --yes")
+            return 1
         print(f"Approved: {path.parent.name} is now version {sk.parse_skill(path).version} and loads when a message matches it.")
         return 0
+    if args.action == "test":
+        from loopwright.memory import skill_safety
+        try:
+            report = skill_safety.replay_test(home, name)
+        except KeyError as exc:
+            print(exc.args[0])
+            return 1
+        for row in report["rows"]:
+            b, a = row["before"], row["after"]
+            print(f"  {row['message'][:60]!r}: checks {b['checks_passed']}/{b['checks']} -> {a['checks_passed']}/{a['checks']}, "
+                  f"tools {', '.join(a['tools']) or 'none'}: {row['verdict']}")
+        print(report["note"])
+        return 0 if report.get("passed", True) else 1
+    if args.action == "release":
+        from loopwright.memory import skill_safety
+        from loopwright.memory.store import Store
+        store = Store(home)
+        ok = skill_safety.release(home, name, store)
+        store.close()
+        print(f"Released {name}: it loads again." if ok else f"{name} is not quarantined.")
+        return 0 if ok else 1
     if args.action == "discard":
         ok = sk.discard_draft(home, name)
         print("Discarded." if ok else f"No draft called {name!r}.")
@@ -1168,8 +1197,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("skills", help="skills: list, drafts the agent wrote, versions, hubs, install, publish, export")
     p.add_argument("action", nargs="?", default="list",
-                   choices=["list", "show", "drafts", "approve", "discard", "history", "restore", "rm", "hub", "publish",
-                            "export", "install"])
+                   choices=["list", "show", "drafts", "approve", "discard", "test", "release", "history", "restore", "rm", "hub",
+                            "publish", "export", "install"])
     p.add_argument("url", nargs="?", help="a skill name, a URL to install from, or for hub: list, add, remove or install")
     p.add_argument("rest", nargs="*", help="hub add/remove: where; hub install: <hub> <skill>; publish: the hub folder")
     p.add_argument("--version", type=int, help="restore: which version")

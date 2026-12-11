@@ -451,6 +451,22 @@ question = "Should an agent rewrite its own instructions based on experience? Ho
 answer = "Yes, with three constraints. Learn only from successful multi-step work, and capture the procedure, not the values, so it generalises. Never learn from a turn that read untrusted content, because a learned instruction is a persistent prompt injection waiting to happen. And make every change a reviewed draft: versioned, diffable against what it replaces, approved by a person, and measured afterwards by how often turns that used it go well or get marked bad."
 
 [[concept]]
+id = "skill-safety"
+term = "Skill safety: scan, quarantine, replay"
+aliases = ["skill misevolution", "unsafe skills", "skill quarantine", "skill risk scan", "safeevolve", "testing a skill"]
+pillar = "safety"
+node = "procedural"
+kinds = ["skill.scan", "skill.quarantine"]
+one_liner = "Checks on the skills an agent writes for itself: read for harm when written, stopped when they keep failing, tried before a revision is accepted."
+explain = "A skill rides along in every later prompt it matches, so a bad one does harm again and again. Three checks guard Loopwright's self-written skills, on top of the two it already had (no learning from a turn that read untrusted content, and nothing loads until you approve it). A risk scan reads every draft as it is written, for steps that act outside the conversation, lines telling the agent to skip a check, credentials, destructive commands and addresses data could be sent to; a high finding makes approval take an explicit confirmation. A skill of yours whose recent uses keep failing, or that you rated Bad twice, is quarantined: it stops loading until you release it. And before you accept a revision, 'Test it first' replays the requests the old version was used for, in scratch copies with outside effects denied, and compares the turn checks and the tools used."
+why = "Self-improving agents drift unsafe while their task scores rise: in a 2026 study all 21 setups tested wrote unsafe skills, and write-time critique, quarantine and replay before accepting a revision cut unsafe skill use from 35.3% to 8.7% (arXiv 2608.12851)."
+tradeoff = "A pattern scan flags wording, not intent, so it misses cleverly phrased harm and flags some harmless steps. Replays on the scripted model test loading and tool use, not judgement: with a real model connected they say more and cost tokens."
+file = "loopwright/memory/skill_safety.py"
+try = "What's 18% of 2450, and send that to Priya"
+question = "Your agent writes and updates its own procedures. How do you stop it from teaching itself something harmful?"
+answer = "Treat every self-written procedure like code from an untrusted contributor. Do not learn from runs that read untrusted content. Scan each draft when it is written for steps with outside effects, attempts to bypass checks, credentials and data exfiltration channels, and require a person to approve, with a stronger confirmation for risky ones. Keep lineage: every version, which run it came from, what changed. Before accepting a revision, replay the tasks the old version handled, in a sandbox with outside effects denied, and compare outcomes. In production, quarantine a skill automatically when its failure or complaint rate crosses a threshold, rather than waiting for someone to notice."
+
+[[concept]]
 id = "skills-hub"
 term = "Skills hub"
 aliases = ["skill marketplace", "skill registry", "sharing skills", "agentskills", "SKILL.md format", "install a skill"]
@@ -1147,6 +1163,38 @@ question = "How do you know an agent is still working well a month after launch?
 answer = "Monitor. Deterministic checks on every turn: completion, errors, budget, guardrail triggers. Sampled model-graded quality scores. User signals such as thumbs, retries and escalations. Dashboards and alerts on those plus cost and latency. And a weekly habit of reading sampled traces. Flagged turns become new offline eval cases, which is what keeps the test set honest."
 
 # =============================================================== EVALS
+
+[[concept]]
+id = "root-cause"
+term = "Root-cause analysis of a failed turn"
+aliases = ["root cause", "why did it fail", "failure analysis", "rca", "debugging an agent", "triage a failure"]
+pillar = "evals"
+node = "evals"
+kinds = ["diagnose.cause"]
+one_liner = "When a turn check fails, walk the turn's own steps back to where the trouble started, and name the layer."
+explain = "A failed turn shows its symptom at the end: no reply, a wrong number, a refusal. The cause is usually earlier and in a specific layer: a provider that kept failing (model gateway), a loop that hit its round limit (loop limits), a refused call (tool gate), a tool that errored (tool), a reply that states what no tool returned (the model). Loopwright walks the events back with fixed rules, names the layer, lists the steps on the way (clickable in the trail) and says what would fix it. A refusal that was the safety policy doing its job is marked expected, so a blocked attack is not reported as a fault."
+why = "Tracing tools record what happened and leave the reading to you; the slowest part of an incident is finding which of many steps started it. Rules over a complete record do the first pass in milliseconds."
+tradeoff = "Rules only know the failure shapes they were written for. A new kind of failure falls through to 'a turn check failed', which is honest but not much help, and the rules need updating as the harness grows."
+file = "loopwright/diagnose.py"
+try = "What's 18% of 2450?"
+question = "An agent in production gives a wrong answer about once a day. How do you find the cause?"
+answer = "Start from complete traces, not the reply. For each bad turn, walk back from the answer: what tool output did it rest on, did a tool fail or return partial data, was a call refused, did the loop hit a limit, did the model state something no tool returned. Classify each incident by the layer it started in, because the fixes differ: a flaky tool needs retries or a fix, a model covering for failures needs grounding checks, a limit needs tuning. Automate the classification over the traces and alert on the rates, then add each new failure shape as an eval case."
+
+[[concept]]
+id = "cost-advice"
+term = "Cost and latency advice"
+aliases = ["cost optimisation", "cost optimization", "make it cheaper", "token savings", "where did the tokens go", "latency breakdown"]
+pillar = "ops"
+node = "cost"
+kinds = ["cost.advice"]
+one_liner = "Reading the receipt for the change that would have saved the most tokens or time on this turn."
+explain = "A receipt says what a turn cost; it does not say what to change. Loopwright reads each turn's receipt and context step against a few known levers: tool schemas that outweigh the conversation (deferred loading), several model calls re-reading the same prompt for steps known up front (code mode), an identical prompt prefix billed in full on every call (prompt caching), and one step taking most of the time. Each tip carries an estimate, and the Activity tab totals them across every turn, so the lever that matters most for your traffic is at the top."
+why = "Most agent spend is the same prompt sent again on every round. Knowing which part of it dominates turns a cost problem into a specific change."
+tradeoff = "The estimates are rough (token counts are often estimated, prices vary), so they rank levers rather than predict a bill. And each lever has a cost of its own: deferred loading adds a round, code mode needs steps known in advance, caching needs a stable prompt prefix."
+file = "loopwright/diagnose.py"
+try = "What's 18% of 2450, and save that as a note"
+question = "Your agent's monthly bill doubled. Where do you look?"
+answer = "At tokens per turn, broken down by where they go, before anything else. Prompt tokens re-sent every round usually dominate: tool schemas, long system prompts, history and tool results the model already read. Then the levers in order of effort: cache the stable prefix, trim or summarise old tool results, load tool schemas on demand, merge predictable steps into one call, and route easy turns to a smaller model. Measure each change on the eval suite so the saving does not cost accuracy."
 
 [[concept]]
 id = "evals"

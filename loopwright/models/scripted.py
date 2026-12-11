@@ -242,6 +242,9 @@ def _classify(c: str) -> Intent:
     if URL.search(c) and re.search(r"\b(in (?:the|a|your) browser|use (?:the|a|your) browser|browse|"
                                    r"(?:click|follow|type|fill|submit|search)\b)", low):
         return Intent("browse", c, {"task": c})
+    m = re.match(r"^(?:please\s+)?(?:send|email|message|text)\s+(?:that|it|this|the (?:answer|result))\s+to\s+([A-Z][\w.\-]*(?:@[\w.\-]+)?)[.!]*$", c)
+    if m:                                    # "send that to Priya": the body is what the step before it produced
+        return Intent("send", c, {"to": m.group(1), "body": ""})
     m = re.search(r"\b(?:send|email|message|text|dm|tell)\b(?:\s+(?:a|an|the)\s+(?:message|email|note|text))?\s+(?:to\s+)?"
                   r"([A-Z][\w.\-]*(?:@[\w.\-]+)?)(?:\s*[:,]\s*|\s+(?:that|saying|to say)\s+)?(.*)$", c, re.S)
     if m and re.match(r"^(?:please\s+)?(send|email|message|text|dm|tell)\b", low) and m.group(1).lower() not in ("me", "us"):

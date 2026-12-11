@@ -74,3 +74,33 @@ def test_inside_a_script_each_call_still_passes_the_gate(fake_agent):
 def test_a_script_cannot_call_scripts_or_load_tools_itself(fake_agent):
     _, _, run = _script(fake_agent, 'run_tool_script(code="print(1)")')
     assert "cannot be called from inside a script" in run.data["error"]
+
+
+# ------------------------------------------------------------------ why it failed, and how to make it cheaper
+
+def test_a_failed_turn_is_walked_back_to_the_layer_it_started_in(agent, opts):
+    from loopwright import diagnose
+    cases = [({"chaos_tool_failures": 4}, "What's 18% of 2450?", "tool", False),
+             ({"chaos_tool_failures": 4, "chaos_fabricate": True}, "What's 18% of 2450?", "model", False),
+             ({"chaos_model_failures": 9, "fallback": False, "retries": 1}, "What's 18% of 2450?", "model gateway", False),
+             ({"max_iterations": 1}, "What's 18% of 2450, and save that as a note", "loop limits", False),
+             ({"approvals": "deny"}, "Send a message to Priya: hi", "tool gate", True),
+             ({}, "Read the file ../../etc/passwd", "tool", True)]
+    for options, message, layer, expected in cases:
+        result = agent.run_turn(message, options=Options(**{**opts.to_dict(), **options}))
+        cause = next(e for e in result.events if e.kind == "diagnose.cause").data
+        assert (cause["layer"], cause["expected"]) == (layer, expected), (message, options, cause)
+        assert cause["chain"] and all(any(e.seq == s for e in result.events) for s in cause["chain"])
+    healthy = agent.run_turn("What is a harness?", options=opts)
+    assert "diagnose.cause" not in healthy.kinds()
+    assert diagnose.root_cause([], [{"check": "x", "pass": True}], True, {}) is None
+
+
+def test_advice_names_the_lever_and_goes_quiet_once_it_is_pulled(agent, opts):
+    plain = agent.run_turn("What's 18% of 2450, and save that as a note", options=opts)
+    tips = next(e for e in plain.events if e.kind == "cost.advice").data["tips"]
+    assert {t["kind"] for t in tips} >= {"tool_search", "code_mode"} and all(t["tokens"] >= 500 for t in tips)
+    opts.tool_search, opts.code_mode = True, True
+    lean = agent.run_turn("What's 18% of 2450, and save that as a note", options=opts)
+    assert not [t for e in lean.events if e.kind == "cost.advice" for t in e.data["tips"] if t["kind"] in ("tool_search", "code_mode")]
+    assert lean.receipt["tokens_in"] < plain.receipt["tokens_in"]

@@ -475,7 +475,7 @@ function oneLine(output) {
 // What the agent did, as one card per meaningful step: the kind of step, its name, what went in, what came out.
 const KINDS = { memory: ["Memory", "memory"], skill: ["Skill", "memory"], plan: ["Plan", "loop"], tool: ["Tool", "harness"],
                 approval: ["Approval", "safety"], guard: ["Guardrail", "safety"], worker: ["Worker", "loop"], workflow: ["Workflow", "loop"],
-                model: ["Model", "loop"], clock: ["Clock", "gateway"], context: ["Context", "harness"] };
+                model: ["Model", "loop"], clock: ["Clock", "gateway"], context: ["Context", "harness"], why: ["Why", "ops"] };
 
 function trailRows(events) {
   const rows = [];
@@ -514,6 +514,10 @@ function trailRows(events) {
           `${d.text}${d.subject_name ? `, under ${d.subject_name}` : ""}${d.action === "HOLD" || d.action === "DROP" ? ` (${d.why})` : ""}`);
     else if (e.kind === "context.compact") add("context", "warn", "Compacted history", `${d.before_tokens} to ${d.after_tokens} tokens`);
     else if (e.kind === "loop.stop" && d.reason !== "answered") add("model", "warn", "Loop cut off", d.reason.replace("_", " "));
+    else if (e.kind === "guard.grounding" && e.status === "warn") add("guard", "warn", "Not backed by any tool", (d.findings || []).map((f) => `${f.kind}: ${f.text}`).join("; "));
+    else if (e.kind === "tools.discover") add("tool", "", "Loaded on request", (d.loaded || []).join(", "));
+    else if (e.kind === "code.run") add("tool", e.status === "error" ? "bad" : "", "Ran a tool script", e.status === "error" ? d.error : `${d.tool_calls.length} call(s) inside: ${d.tool_calls.join(", ")}; printed ${d.printed.length} line(s)`);
+    else if (e.kind === "diagnose.cause") add("why", d.expected ? "" : "warn", d.expected ? "Expected" : "Why it failed", `${d.summary}. ${d.expected ? "" : `Fix: ${d.fix}.`}`);
   }
   return rows;
 }

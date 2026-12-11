@@ -622,6 +622,7 @@ export function createTools() {
 
 // ============================================================ ACTIVITY
 const IMPORTED = { "claude-code": "Claude Code", codex: "Codex", otel: "OpenTelemetry" };
+const ADVICE = { tool_search: "Deferred tool loading", code_mode: "Code mode", caching: "Prompt caching", latency: "One slow step" };
 
 export function createActivity(actions) {
   const root = document.getElementById("runs-body");
@@ -648,6 +649,11 @@ export function createActivity(actions) {
           o.tools.length ? h("table", { class: "grid" }, h("thead", {}, h("tr", {}, h("th", {}, "Tool"), h("th", { class: "n" }, "Ran"), h("th", { class: "n" }, "Failed"), h("th", { class: "n" }, "Refused"))),
             h("tbody", {}, o.tools.map((x) => h("tr", {}, h("td", {}, x.name), h("td", { class: "n" }, x.ran), h("td", { class: "n" }, x.failed || ""), h("td", { class: "n" }, x.refused || ""))))) :
             h("p", { class: "note" }, "No tool has run yet."))),
+      o.advice?.length ? h("div", {}, h("h2", {}, "Where it could be cheaper"),
+        h("table", { class: "grid" }, h("thead", {}, h("tr", {}, h("th", {}, "Change"), h("th", { class: "n" }, "Turns it applied to"), h("th", { class: "n" }, "Tokens it would have saved"))),
+          h("tbody", {}, o.advice.map((a) => h("tr", {}, h("td", {}, h("b", {}, ADVICE[a.kind] || a.kind), h("div", { class: "hint" }, a.how)),
+            h("td", { class: "n" }, a.turns), h("td", { class: "n" }, a.tokens ? fmt(a.tokens) : "time"))))),
+        h("p", { class: "note" }, "Read from every turn's receipt and context step (loopwright/diagnose.py). The estimates are rough: they say which lever matters, not the exact bill.")) : null,
       h("h2", {}, "Every run"),
       runs.length ? h("table", { class: "grid" },
         h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Message"), h("th", {}, "Model"), h("th", { class: "n" }, "Steps"), h("th", { class: "n" }, "Tokens"), h("th", {}, ""))),

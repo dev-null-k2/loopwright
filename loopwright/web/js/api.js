@@ -301,7 +301,9 @@ export const api = {
     return getJSON(`api/skills${this.q()}`);
   },
   async skillHistory(name) { return demo ? { versions: [] } : getJSON(`api/skills/history/${encodeURIComponent(name)}${this.q()}`); },
-  approveDraft(name, edits = null) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/approve`, { edits, space: this.space }); },
+  approveDraft(name, edits = null, confirmRisk = false) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/approve`, { edits, confirm_risk: confirmRisk, space: this.space }); },
+  testDraft(name) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/test`, { space: this.space }); },
+  releaseSkill(name) { return soft(`api/skills/release/${encodeURIComponent(name)}`, { space: this.space }); },
   discardDraft(name) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/discard`, { space: this.space }); },
   restoreSkill(name, version) { return soft(`api/skills/restore/${encodeURIComponent(name)}`, { version, space: this.space }); },
   async skillHub() { return demo ? demo.hub || { hubs: [] } : getJSON(`api/skills/hub${this.q()}`); },

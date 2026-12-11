@@ -43,7 +43,7 @@ from loopwright.config import PACKAGE_DIR
 
 HUB_DIR = PACKAGE_DIR / "hub"
 DRAFTS = "_drafts"
-KEEP_META = ("version", "source", "from_turn", "refines", "changes", "tools", "author", "hub", "created")
+KEEP_META = ("version", "source", "from_turn", "refines", "changes", "tools", "author", "hub", "created", "risk")
 
 
 @dataclass
@@ -116,12 +116,19 @@ def load_skills(home: Path | None = None) -> list[Skill]:
         if not root.is_dir():
             continue
         for path in sorted(root.glob("*/SKILL.md")):
-            if path.parent.name.startswith("_"):
+            if path.parent.name.startswith("_") or (path.parent / "QUARANTINED").is_file():    # quarantined: see skill_safety.py
                 continue
             skill = parse_skill(path)
             if skill:
                 found[skill.name] = skill
     return list(found.values())
+
+
+def load_quarantined(home: Path) -> list[Skill]:
+    """Your skills that stopped loading because they kept failing (memory/skill_safety.py)."""
+    root = Path(home) / "skills"
+    return [s for s in (parse_skill(p) for p in sorted(root.glob("*/SKILL.md")) if (p.parent / "QUARANTINED").is_file()) if s] \
+        if root.is_dir() else []
 
 
 def find_skill(home: Path | None, name: str) -> Skill | None:
@@ -240,19 +247,26 @@ def load_drafts(home: Path) -> list[Skill]:
 
 
 def draft_view(home: Path, draft: Skill) -> dict[str, Any]:
-    """A draft with what it would replace, so the change can be read before it is approved."""
+    """A draft with what it would replace, so the change can be read before it is approved, and its risk scan."""
+    from loopwright.memory.skill_safety import risk_scan
     current = find_skill(home, draft.meta.get("refines") or draft.name)
-    return {**draft.to_json(home), "draft": True,
+    return {**draft.to_json(home), "draft": True, "risk": risk_scan(draft.body, draft.tools, draft.description),
             "current": current.to_json(home) if current and draft.meta.get("refines") else None}
 
 
-def approve_draft(home: Path, name: str, edits: dict[str, Any] | None = None) -> Path:
+def approve_draft(home: Path, name: str, edits: dict[str, Any] | None = None, confirm_risk: bool = False) -> Path:
     """Make a draft a live skill (with your edits, if you made any). A refinement becomes the next version of
-    the skill it refines; the version it replaces is kept in its history."""
+    the skill it refines; the version it replaces is kept in its history. A draft whose risk scan found something
+    high (a step with outside effects, a line telling the agent to skip a check) needs `confirm_risk`."""
+    from loopwright.memory.skill_safety import risk_scan
     draft = next((d for d in load_drafts(home) if d.name == slug(name)), None)
     if not draft:
         raise KeyError(f"no draft called {name!r}")
     edits = edits or {}
+    risk = risk_scan(str(edits.get("body") or draft.body), draft.tools, str(edits.get("description") or draft.description))
+    if risk["level"] == "high" and not confirm_risk:
+        raise PermissionError("this draft has high-risk findings (" + "; ".join(f["label"] for f in risk["findings"][:3])
+                              + "). Read them, then approve again and confirm")
     target = draft.meta.get("refines") or draft.name
     meta = {k: v for k, v in draft.meta.items() if k in ("source", "from_turn", "changes", "tools", "author", "hub")}
     meta["source"] = meta.get("source") or "agent"

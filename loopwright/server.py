@@ -67,7 +67,7 @@ from loopwright.events import STAGES, list_traces, read_trace, trace_dir
 from loopwright.gateways.chat import CHANNELS
 from loopwright.harness import Agent
 from loopwright.learn import PILLARS, coach, load_concepts, load_interview, load_lessons
-from loopwright.memory import importers, skill_learning
+from loopwright.memory import importers, skill_learning, skill_safety
 from loopwright.memory import skills as sk
 from loopwright.memory import subjects as subj
 from loopwright.memory.skills import delete_skill, export_skills, fetch_skill, install_skill, load_skills, save_skill
@@ -257,8 +257,10 @@ class App:
         live = [{**s.to_json(self.home), "stats": stats.get(s.name, blank),
                  "versions": len(list((self.home / "skills" / s.name / "history").glob("v*.md")))}
                 for s in load_skills(self.home)]
+        quarantined = [{**s.to_json(self.home), "quarantine": skill_safety.quarantined(self.home, s.name), "stats": stats.get(s.name, blank)}
+                       for s in sk.load_quarantined(self.home)]
         return {"skills": live, "drafts": [sk.draft_view(self.home, d) for d in sk.load_drafts(self.home)],
-                "hubs": sk.hubs(self.home), "learning": True}
+                "quarantined": quarantined, "hubs": sk.hubs(self.home), "learning": True}
 
     def import_files(self, body: dict[str, Any]) -> tuple[str, list[tuple[str, str]]]:
         """What to import: files sent from the page, text pasted into it, or the files found in a source's default
@@ -385,6 +387,7 @@ class App:
         turns, ms, tokens, cost, known_cost, steps = 0, 0, 0, 0.0, True, 0
         gate = {"retrieve": 0, "skip": 0}
         tools: dict[str, dict[str, int]] = {}
+        advice: dict[str, dict[str, Any]] = {}             # cost.advice across every turn: what would have saved the most
         for path in trace_dir(self.home).glob("*.jsonl"):
             try:
                 trace = read_trace(path)
@@ -404,13 +407,19 @@ class App:
             for e in trace["events"]:
                 if e["kind"] == "memory.gate" and e["data"].get("mode") != "off":
                     gate["retrieve" if e["data"].get("retrieve") else "skip"] += 1
+                elif e["kind"] == "cost.advice":
+                    for tip in e["data"].get("tips", []):
+                        row = advice.setdefault(tip["kind"], {"kind": tip["kind"], "turns": 0, "tokens": 0, "how": tip.get("how", ""), "say": tip["say"]})
+                        row["turns"] += 1
+                        row["tokens"] += tip.get("tokens", 0)
                 elif e["kind"] in ("tool.run", "tool.error", "toolgate.refuse") and e.get("span") == "main":
                     row = tools.setdefault(e["data"].get("tool", "?"), {"ran": 0, "failed": 0, "refused": 0})
                     row[{"tool.run": "ran", "tool.error": "failed", "toolgate.refuse": "refused"}[e["kind"]]] += 1
         return {"turns": turns, "avg_ms": round(ms / turns) if turns else 0, "tokens": tokens, "steps": steps,
                 "cost_usd": round(cost, 4) if known_cost else None, "gate": gate,
                 "tools": [{"name": k, **v} for k, v in sorted(tools.items(), key=lambda kv: -kv[1]["ran"])],
-                "tool_calls": sum(v["ran"] + v["failed"] for v in tools.values()), "counts": self.agent.store.counts()}
+                "tool_calls": sum(v["ran"] + v["failed"] for v in tools.values()), "counts": self.agent.store.counts(),
+                "advice": sorted(advice.values(), key=lambda a: -a["tokens"])}
 
     def eval_report(self) -> dict[str, Any] | None:
         for path in (self.root / "evals" / "eval-report.json", PACKAGE_DIR.parent / "results" / "eval-report.json"):
@@ -909,15 +918,21 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 _, _, _, _, name, action = (path.split("/") + [""])[:6]
                 try:
                     if action == "approve":
-                        saved = sk.approve_draft(app.home, name, body.get("edits") or None)
+                        saved = sk.approve_draft(app.home, name, body.get("edits") or None, confirm_risk=bool(body.get("confirm_risk")))
                         return self._json({"ok": True, "name": saved.parent.name, "version": sk.parse_skill(saved).version})
                     if action == "discard":
                         return self._json({"ok": sk.discard_draft(app.home, name)})
+                    if action == "test":              # replay it on earlier requests, in scratch copies, before approving
+                        return self._json(skill_safety.replay_test(app.home, name, str(body.get("provider") or "scripted")))
                 except KeyError as exc:
                     return self._json({"error": str(exc.args[0])}, 404)
+                except PermissionError as exc:
+                    return self._json({"error": str(exc), "needs_confirm": True}, 400)
                 except ValueError as exc:
                     return self._json({"error": str(exc)}, 400)
-                return self._json({"error": "approve or discard"}, 404)
+                return self._json({"error": "approve, discard or test"}, 404)
+            if path.startswith("/api/skills/release/"):
+                return self._json({"ok": skill_safety.release(app.home, path.rsplit("/", 1)[1], app.agent.store)})
             if path.startswith("/api/skills/restore/"):
                 try:
                     saved = sk.restore_version(app.home, path.rsplit("/", 1)[1], int(body.get("version", 0)))

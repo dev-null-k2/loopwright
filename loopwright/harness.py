@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from loopwright import context as ctx_mod
-from loopwright import grounding, guardrails, patterns, receipt
+from loopwright import diagnose, grounding, guardrails, patterns, receipt
 from loopwright import workflows as wf
 from loopwright.config import Options, home_dir
 from loopwright.events import Event, Live, Recorder, Sink, new_id, write_trace
@@ -583,10 +583,18 @@ class Agent:
         checks = self._online_checks(t)
         for name in self._loaded_skills(t):          # how each skill does when used: shown on its card
             self.store.log_skill_use(name, rec.turn_id, t.ok and all(c["pass"] for c in checks))
+            self._maybe_quarantine(t, name)
         rec.emit("evals.online", "evals", f"Turn checks: {sum(c['pass'] for c in checks)}/{len(checks)} passed",
                  "Online evals: cheap deterministic checks run on every real turn, not just on a test set. "
                  "They are how regressions are noticed in production before a user reports one.",
                  src="reply", status="ok" if all(c["pass"] for c in checks) else "warn", data={"checks": checks})
+        cause = diagnose.root_cause(rec.events, checks, t.ok, t.options.to_dict())
+        if cause:
+            rec.emit("diagnose.cause", "evals", ("Expected: " if cause["expected"] else "Why: ") + cause["summary"],
+                     "A check failed, so the turn's own steps were walked back to where the trouble started: which layer "
+                     f"(here: {cause['layer']}), the steps on the way, and what would fix it. "
+                     + ("This one is the defence doing its job, not a fault." if cause["expected"] else f"Fix: {cause['fix']}."),
+                     src="evals", status="ok" if cause["expected"] else "warn", data=cause)
         duration = int((time.perf_counter() - t.started) * 1000)
         used = {int(h.id.split(":")[1]) for h in t.memories if h.id.startswith("fact:")} | {f["id"] for f in t.profile + t.preferences} \
             | {f["id"] for _, _, facts in t.opened for f in facts} | {f["id"] for _, f in t.cued} \
@@ -598,6 +606,13 @@ class Agent:
         rec.emit("cost.receipt", "cost", rcpt["line"],
                  "The receipt is built from the turn's own records: tokens by purpose, tool calls, memory use, "
                  "time. Token counts marked ~ are estimates.", src="evals", data=rcpt)
+        tips = diagnose.advice(rec.events, rcpt, t.options.to_dict())
+        if tips:
+            rec.emit("cost.advice", "cost", f"Could be cheaper: {tips[0]['say'].split('.')[0]}",
+                     "The receipt read for savings: tool schemas that outweigh the conversation, model calls that re-read the "
+                     "same context for steps known in advance, a prompt prefix billed in full on every call, and the step that "
+                     "took most of the time. Only advice worth 500 tokens, or most of the turn's time, is shown.",
+                     src="cost", data={"tips": tips})
         rec.emit("trace.write", "trace", f"Trace saved: {len(rec.events) + 1} events",
                  "Every event of this turn is written to one JSONL file. That file is the full record: it is what "
                  "the replay reads, what the evals grade, and what you would ship to an observability backend.",
@@ -623,6 +638,22 @@ class Agent:
                      "search_tools matched what the model asked for. These schemas join the prompt from the next call on, "
                      "so the model now sees their arguments and can call them.",
                      src="toolgate", data={"loaded": new, "still_deferred": len(state.deferred - state.loaded)})
+
+    def _maybe_quarantine(self, t: _Turn, name: str) -> None:
+        """A skill of yours that keeps failing stops loading until you look at it (memory/skill_safety.py)."""
+        from loopwright.memory import skill_safety
+        file = self.home / "skills" / name / "SKILL.md"
+        if not file.is_file() or skill_safety.quarantined(self.home, name):
+            return                               # built-in skills live in the package, and are fixed by a release
+        why = skill_safety.judge_uses(self.store, name, since=file.stat().st_mtime - 1)
+        if not why:
+            return
+        skill_safety.quarantine(self.home, name, why, t.rec.turn_id)
+        t.rec.emit("skill.quarantine", "procedural", f"Skill quarantined: {name}",
+                   f"{why}, so it stops loading from the next turn. A skill rides along in every matching prompt; one "
+                   "that keeps doing harm should not wait for someone to notice. It is not deleted: release it, or "
+                   "approve a fixed version, under Memory, Skills.",
+                   src="evals", status="warn", data={"name": name, "why": why})
 
     @staticmethod
     def _loaded_skills(t: _Turn) -> list[str]:

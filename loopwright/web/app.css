@@ -731,3 +731,7 @@ table.scorecards { margin-top: 6px; }
 /* ------------------------------------------------------------ another agent's run, in the Activity list */
 .tag { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; font-size: 12px; line-height: 19px;
        background: var(--sunk); color: var(--ink-2); border: 1px solid var(--line-2); vertical-align: 1px; }
+.risk { border-left: 3px solid var(--warn); padding: 6px 10px; margin: 8px 0; background: var(--sunk); border-radius: 4px; }
+.risk.high { border-left-color: var(--blocked); }
+.risk ul { margin: 4px 0 0; padding-left: 18px; }
+.risk code { margin-left: 6px; }

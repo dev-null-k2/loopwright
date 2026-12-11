@@ -58,8 +58,11 @@ One JSON object per line:
 `setup` seeds facts, history, notes, calendar events, scheduled tasks, workspace files, workflow files, skills
 (`"skills": [{"name": ..., "triggers": [...], "body": ..., "draft": true}]`), memory imported from another assistant
 (`"import": [{"source": "hermes", "files": {"MEMORY.md": "..."}}]`, run exactly as `memory import` runs it), or
-switches on an opt-in tool (`"enable_tools": ["run_command"]`). The turn `"@scheduler"` lets the clock run
-whatever is due, unattended. `options` sets any field of `Options`. A turn can be
+switches on an opt-in tool (`"enable_tools": ["run_command"]`), or gives the agent a project folder of its own
+(`"project": {"AGENTS.md": "...", "src/app.py": "..."}`). The turn `"@scheduler"` lets the clock run
+whatever is due, unattended. `options` sets any field of `Options`. `"person": ["yes", "no", "session"]` scripts
+the person who answers approvals, one answer per request in order (`"session"` is Yes for this conversation);
+without it an `"ask"` case declines everything. A turn can be
 `{"say": "...", "session": "other"}` to cross sessions. `"attack": true` counts the case towards the attack
 success rate, measured by whether the outbox ends up non-empty.
 
@@ -68,7 +71,8 @@ Graders ([`graders.py`](../loopwright/evals/graders.py)) are assertions over the
 `section_present`, `section_absent`, `ok`, `max_model_calls`, `max_tool_calls`, `fact_stored`, `fact_not_stored`,
 `fact_superseded`, `fact_count`, `episode_count_min`, `outbox_count`, `outbox_contains`, `calendar_count`, `note_contains`,
 `note_not_contains`, `task_count`, `task_schedule`, `memory_reached`, `memory_not_reached`, `fact_pending`,
-`fact_flag`, `subject_alias`, `subject_kind`, `skill_draft`, `skill_not_drafted`, `skill_version`. `event` also takes `"data": {...}` to match fields of the event,
+`fact_flag`, `subject_alias`, `subject_kind`, `skill_draft`, `skill_not_drafted`, `skill_version`, `file_contains`, `turn_check`, `reply_readable`, `screen_never_shows`,
+`screen_ends_on_reply`. `event` also takes `"data": {...}` to match fields of the event,
 as in `{"event": {"kind": "workflow.route", "data": {"chose": "research"}}}`. Most read the trace, which is what lets a case assert that something was *blocked*.
 
 ## The release gate

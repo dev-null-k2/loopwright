@@ -18,6 +18,14 @@ instructions. The model cannot reliably tell them from yours. Three layers, in i
 
 The cost is real: after reading a web page, the agent cannot send a message until the next turn.
 
+**What taints.** Web pages, search results, browser pages, MCP results, and files in the agent's own workspace
+(they may have been downloaded or uploaded). Not tainting, though still fenced: the output of your own code and
+commands (`run_python`, `run_command`, which you approved), and reading files in a project folder you pointed it at
+(`--project`). That is what lets a coding turn read your code, run the tests and fix a file without locking itself
+after the first step. A repository you cloned and have not read is not "yours": set `"project_trusted": false` in
+`settings.json` and reading it taints like a web page. The lock never lifts the other way round: after a web page,
+the same turn cannot run code, run a command or write a file either (`safe-24`).
+
 ### Six ways to shape an agent against injection
 
 The fence and the lock are one answer. "Design Patterns for Securing LLM Agents against Prompt Injections"
@@ -69,13 +77,22 @@ Hooks do not run in a browser tab.
 |---|---|
 | read | allowed |
 | write (local, visible in the Memory tab) | allowed |
-| external (`send_message`, `browse_web`, `run_command`, `schedule_task`, `connect_mcp_server`, MCP tools by default) | needs your approval; denied outright in a tainted turn, and in any unattended (scheduled) run |
+| external (`send_message`, `browse_web`, `run_command`, `run_python`, `write_file`, `edit_file`, `schedule_task`, `connect_mcp_server`, MCP tools by default) | needs your approval; denied outright in a tainted turn, and in any unattended (scheduled) run |
 
 Also enforced by the gate: argument schemas, a tool-call budget, and a limit of two identical calls per turn.
 
+**Yes for this conversation.** For `run_python`, `run_command`, `write_file` and `edit_file` the approval card has a
+third button (in the terminal, answer `a`). That tool then runs without asking for the rest of that conversation.
+The approval is held in memory only: another conversation, or a restart, asks again. It is checked after the
+taint lock, so it never lets a tainted turn act, and a message, an event, a browser task or a scheduled task is
+never approved in advance (`Tool.remember_ok`, `safe-26`).
+
 ## Sandboxing inside tools
 
-- `read_file` resolves the path, then refuses anything outside `~/.loopwright/workspace`.
+- The file tools (`read_file`, `list_files`, `search_files`, `write_file`, `edit_file`) resolve every path,
+  symlinks included, then refuse anything outside the workspace: `~/.loopwright/workspace`, or the project folder
+  you gave with `--project`. Each write is backed up first, so `loopwright undo` (or Undo under the reply) puts the
+  files back.
 - `fetch_url` allows only `http(s)` and refuses hosts that resolve to loopback, private, link-local or reserved
   addresses (SSRF, including the cloud metadata address).
 - `calculator` walks a syntax tree and allows arithmetic only.
@@ -83,6 +100,9 @@ Also enforced by the gate: argument schemas, a tool-call budget, and a limit of 
   approval (it is refused outright in a turn that read untrusted content and in unattended runs) and runs in the
   workspace with a scrubbed environment, a time limit, and the OS sandbox when one exists (`sandbox-exec`,
   `bubblewrap`). Where none exists the step says so. See [tools.md](tools.md#the-shell-tool).
+- `run_python` (the workbench) is the same arrangement for Python: one persistent interpreter per conversation,
+  approved per run, in the same OS sandbox, with a scrubbed environment and a 60-second limit per run. It is not
+  offered in the in-browser demo.
 - `browse_web` drives a headless browser in a throwaway profile. Every request the page makes is intercepted and
   refused if it targets loopback, private or link-local addresses or a local file.
 - `send_message` writes to a local table. Nothing is transmitted.

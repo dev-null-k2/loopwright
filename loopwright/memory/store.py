@@ -31,6 +31,7 @@ shaped.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -39,6 +40,10 @@ from typing import Any
 
 from loopwright.memory import embedders
 from loopwright.memory.retrieval import Hit, Index
+
+STOP_WORDS = frozenset("the and for that this with what did you about was were have has from when where which "
+                       "talk talked discuss discussed said say tell told our we us me my your earlier before last time "
+                       "conversation conversations chat chats history search find".split())
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
@@ -124,6 +129,67 @@ class Store:
                     self._db.execute("INSERT OR IGNORE INTO subjects (id, kind, name, created, updated) VALUES (?,?,?,?,?)",
                                      (subject, kind, name, time.time(), time.time()))
             self._db.commit()
+        self.fts = self._full_text()
+
+    def _full_text(self) -> bool:
+        """A full-text index over every message (SQLite FTS5), kept in step with the table by triggers. A build of
+        SQLite without FTS5 (some do ship that way) falls back to a slower word search; nothing else changes."""
+        with self._lock:
+            try:
+                fresh = not self._db.execute("SELECT name FROM sqlite_master WHERE name='messages_fts'").fetchone()
+                self._db.executescript("""
+                    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, content='messages', content_rowid='id');
+                    CREATE TRIGGER IF NOT EXISTS messages_fts_add AFTER INSERT ON messages BEGIN
+                        INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
+                    CREATE TRIGGER IF NOT EXISTS messages_fts_del AFTER DELETE ON messages BEGIN
+                        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
+                    CREATE TRIGGER IF NOT EXISTS messages_fts_upd AFTER UPDATE OF content ON messages BEGIN
+                        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
+                        INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;""")
+                if fresh:                                   # messages written before the index existed
+                    self._db.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
+                self._db.commit()
+                return True
+            except sqlite3.OperationalError:
+                return False
+
+    def search_history(self, query: str, k: int = 5, skip_session: str = "") -> tuple[list[dict[str, Any]], str]:
+        """Earlier messages that share words with the query, best first, each with the other side of its exchange.
+        Returns (hits, how): how is 'fts5' (ranked by BM25) or 'words' (the fallback)."""
+        words = [w for w in re.findall(r"[a-z0-9]{3,}", query.lower()) if w not in STOP_WORDS][:12]
+        if not words:
+            return [], "fts5" if self.fts else "words"
+        if self.fts:
+            match = " OR ".join(f'"{w}"' for w in words)
+            rows = self._rows("SELECT m.id, m.session, m.turn_id, m.role, m.content, m.created, "
+                              "snippet(messages_fts, 0, '[', ']', ' … ', 12) AS snippet, bm25(messages_fts) AS score "
+                              "FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid "
+                              "WHERE messages_fts MATCH ? AND m.session != ? ORDER BY score LIMIT ?", (match, skip_session, k * 3))
+            how = "fts5"
+        else:
+            rows = self._rows("SELECT id, session, turn_id, role, content, created FROM messages WHERE session != ? AND ("
+                              + " OR ".join("lower(content) LIKE ?" for _ in words) + ") ORDER BY id DESC LIMIT ?",
+                              (skip_session, *[f"%{w}%" for w in words], k * 3))
+            for r in rows:
+                r["score"] = -sum(w in r["content"].lower() for w in words)
+                r["snippet"] = r["content"][:200]
+            rows.sort(key=lambda r: r["score"])
+            how = "words"
+        hits, seen = [], set()
+        for r in rows:
+            key = (r["session"], r["turn_id"])
+            if key in seen:
+                continue
+            seen.add(key)
+            pair = self._rows("SELECT role, content FROM messages WHERE session=? AND turn_id=? AND turn_id != '' ORDER BY id",
+                              (r["session"], r["turn_id"]))
+            asked = next((p["content"] for p in pair if p["role"] == "user"), r["content"] if r["role"] == "user" else "")
+            answered = next((p["content"] for p in pair if p["role"] == "assistant"), r["content"] if r["role"] == "assistant" else "")
+            hits.append({"session": r["session"], "turn_id": r["turn_id"], "when": time.strftime("%Y-%m-%d", time.localtime(r["created"])),
+                         "asked": asked[:400], "answered": answered[:400], "snippet": r["snippet"], "matched": r["role"]})
+            if len(hits) >= k:
+                break
+        return hits, how
 
     def _run(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
         with self._lock:

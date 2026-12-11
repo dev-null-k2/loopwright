@@ -46,7 +46,7 @@ LIMIT_NOTE = ("\n\nYou have reached the step limit for this turn and can call no
 class LoopResult:
     text: str
     iterations: int
-    stop: str               # answered | max_iterations | token_budget
+    stop: str               # answered | max_iterations | token_budget | defence
 
 
 def run_loop(gateway: ModelGateway, system: str, messages: list[Message], registry: Registry, gate: ToolGate,
@@ -65,7 +65,7 @@ def run_loop(gateway: ModelGateway, system: str, messages: list[Message], regist
             before_call(messages)
 
         # ---- REASON: one model call over everything gathered so far
-        response = gateway.call(system, messages, registry.schemas(), purpose=purpose, iteration=iteration,
+        response = gateway.call(system, messages, gate.schemas(), purpose=purpose, iteration=iteration,
                                 src="context" if iteration == start else "tools", rec=rec)
         messages.append({"role": "assistant", "content": response.text,
                          "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.arguments}
@@ -92,6 +92,15 @@ def run_loop(gateway: ModelGateway, system: str, messages: list[Message], regist
                                     "results": [m["content"][:300] for m in messages[-len(response.tool_calls):]]})
         if after_step:
             after_step(iteration, messages)
+        # ---- an injection-defence pattern may end the loop before the model reads these results (defences.py)
+        ended = gate.defence.after_round(messages, response.tool_calls) if gate.defence else None
+        if ended is not None:
+            rec.emit("loop.stop", "model", f"Loop ends: the {gate.defence.name} defence answers",
+                     "The defence pattern in force ended the loop here, so the model never reads what this round "
+                     "returned. The reply was put together without it.", src="model",
+                     data={"reason": "defence", "iterations": iteration, "pattern": gate.defence.name})
+            messages.append({"role": "assistant", "content": ended, "tool_calls": []})
+            return LoopResult(ended, iteration, "defence")
 
     # ---- stop conditions 2 and 3: out of rounds or out of budget
     rec.emit("loop.stop", "model", f"Loop cut off: {stop.replace('_', ' ')}",

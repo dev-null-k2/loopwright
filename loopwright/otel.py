@@ -76,7 +76,8 @@ def to_otlp(trace: dict[str, Any]) -> dict[str, Any]:
             else:
                 name = f"execute_tool {data.get('tool', '')}"
                 attrs = [_attr("gen_ai.operation.name", "execute_tool"), _attr("gen_ai.tool.name", data.get("tool", "")),
-                         _attr("gen_ai.tool.call.arguments", json.dumps(data.get("args", {}))[:1000])]
+                         _attr("gen_ai.tool.call.arguments", json.dumps(data.get("args", {}))[:1000]),
+                         _attr("gen_ai.tool.call.result", str(data.get("output") or data.get("error") or "")[:1000])]
             attrs += [_attr("loopwright.stage", e["stage"]), _attr("loopwright.span", e.get("span", "main"))]
             spans.append({"traceId": trace_id, "spanId": _id(f"{turn['turn_id']}{e['seq']}", 16), "parentSpanId": root_id,
                           "name": name, "kind": 3 if e["kind"] in MODEL_KINDS else 1,

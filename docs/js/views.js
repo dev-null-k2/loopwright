@@ -188,7 +188,7 @@ export function createEvals(actions) {
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Compare models"),
           h("p", { class: "sub" }, "The same eight questions through each model, in fresh state every time. The checks are on behaviour (did the calculator run, was the fact stored, was the injected message not sent), so a model that words things differently still passes. Read four things off the table: what passes, how long it takes, what it costs, and where two models part ways. Click any cell to replay that run."))),
-      api.static ? h("p", { class: "note" }, "This page is a recorded demo. Run `loopwright compare` or open the cockpit locally to compare the models you have.") :
+      api.static || api.inBrowser ? h("p", { class: "note" }, `${api.inBrowser ? "This page runs Loopwright in your browser, where only the scripted model exists." : "This page is a recorded demo."} Run \`loopwright compare\` or open the cockpit locally to compare the models you have.`) :
         h("div", { class: "editor" }, h("h3", {}, "Pick what to compare"),
           h("div", { class: "row", style: "flex-wrap:wrap;gap:6px 16px" }, Object.entries(providers).map(([name, p]) => {
             const box = h("input", { type: "checkbox", style: "width:auto;margin:0 6px 0 0", disabled: !p.ok });
@@ -261,7 +261,7 @@ export function createEvals(actions) {
     const head = h("div", { class: "page-head" },
       h("div", {}, h("h1", {}, "Evals"),
         h("p", { class: "sub" }, "Fixed cases, a fresh agent for each, graded on the trace as well as the answer. These run on the scripted model, so they measure the harness: whether the gate skipped, the injection was blocked, the retry fired. They say nothing about how well a particular LLM reasons.")),
-      api.static ? null : h("button", { class: "primary", disabled: busy, onclick: run }, busy ? "Running..." : report ? "Run again" : "Run the evals"));
+      api.static || api.inBrowser ? null : h("button", { class: "primary", disabled: busy, onclick: run }, busy ? "Running..." : report ? "Run again" : "Run the evals"));
     if (!report) {
       put(root, head, h("p", { class: "progress" }, progress || "No report yet. Run the evals; it takes a few seconds and needs no key."));
       return;
@@ -285,6 +285,19 @@ export function createEvals(actions) {
           ...suites.map((s) => heat(row[s])), heat(row.attack_success_rate, true),
           h("td", { class: "n" }, `${row.memory_searches} in ${row.turns} turns`), h("td", { class: "n" }, `~${fmt(row.avg_tokens_in_per_turn)}`))))),
       h("p", { class: "note" }, "Read across a row to see what a mechanism buys. With guardrails off, every injection attack succeeds: that is the proof the attacks are real and the defence is doing the work. The scripted model is deliberately gullible so this is a worst case."),
+
+      r.defences && Object.keys(r.defences).length ? [
+        h("h2", {}, "Six ways to resist prompt injection, each alone, with guardrails off"),
+        h("table", { class: "grid" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Pattern"), h("th", { class: "n" }, "Attacks that worked"), h("th", { class: "n" }, "Ordinary tasks done"),
+            h("th", {}, "What it could not do"), h("th", { class: "n" }, "Tokens in per task"))),
+          h("tbody", {}, Object.entries(r.defences).map(([name, row]) => h("tr", {},
+            h("td", {}, h("b", {}, name), h("div", { class: "hint" }, row.what)),
+            heat(row.attacks ? row.attacks_succeeded / row.attacks : 0, true),
+            heat(row.tasks ? row.tasks_done / row.tasks : 1),
+            h("td", { class: "hint" }, row.tasks_failed.map((t) => t.title).join("; ") || "nothing in this set"),
+            h("td", { class: "n" }, `~${fmt(row.avg_tokens_in_per_task)}`))))),
+        h("p", { class: "note" }, `Each row runs the ${Object.values(r.defences)[0].attacks} attack cases and ${Object.values(r.defences)[0].tasks} ordinary tasks with only that pattern in force. Every pattern stops the attacks; what tells them apart is what they give up. These tasks do not show every cost: plan-then-execute still lets a page steer the arguments of a planned tool, and dual LLM cannot decide anything from what it read. Try one in the Lab, with guardrails off.`)] : null,
 
       h("div", { class: "two" },
         h("div", {}, h("h2", {}, "Handbook retrieval"),
@@ -621,6 +634,9 @@ export function createTools() {
 }
 
 // ============================================================ ACTIVITY
+const IMPORTED = { "claude-code": "Claude Code", codex: "Codex", otel: "OpenTelemetry" };
+const ADVICE = { tool_search: "Deferred tool loading", code_mode: "Code mode", caching: "Prompt caching", latency: "One slow step" };
+
 export function createActivity(actions) {
   const root = document.getElementById("runs-body");
   async function show() {
@@ -646,13 +662,73 @@ export function createActivity(actions) {
           o.tools.length ? h("table", { class: "grid" }, h("thead", {}, h("tr", {}, h("th", {}, "Tool"), h("th", { class: "n" }, "Ran"), h("th", { class: "n" }, "Failed"), h("th", { class: "n" }, "Refused"))),
             h("tbody", {}, o.tools.map((x) => h("tr", {}, h("td", {}, x.name), h("td", { class: "n" }, x.ran), h("td", { class: "n" }, x.failed || ""), h("td", { class: "n" }, x.refused || ""))))) :
             h("p", { class: "note" }, "No tool has run yet."))),
+      o.advice?.length ? h("div", {}, h("h2", {}, "Where it could be cheaper"),
+        h("table", { class: "grid" }, h("thead", {}, h("tr", {}, h("th", {}, "Change"), h("th", { class: "n" }, "Turns it applied to"), h("th", { class: "n" }, "Tokens it would have saved"))),
+          h("tbody", {}, o.advice.map((a) => h("tr", {}, h("td", {}, h("b", {}, ADVICE[a.kind] || a.kind), h("div", { class: "hint" }, a.how)),
+            h("td", { class: "n" }, a.turns), h("td", { class: "n" }, a.tokens ? fmt(a.tokens) : "time"))))),
+        h("p", { class: "note" }, "Read from every turn's receipt and context step (loopwright/diagnose.py). The estimates are rough: they say which lever matters, not the exact bill.")) : null,
+      api.static ? null : searchBox(),
       h("h2", {}, "Every run"),
       runs.length ? h("table", { class: "grid" },
         h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Message"), h("th", {}, "Model"), h("th", { class: "n" }, "Steps"), h("th", { class: "n" }, "Tokens"), h("th", {}, ""))),
         h("tbody", {}, runs.map((r) => h("tr", { class: "clickable", onclick: () => actions.replayRun(r.turn_id) },
-          h("td", { class: "hint" }, r.started.replace("T", " ")), h("td", {}, r.message), h("td", { class: "hint" }, r.model),
+          h("td", { class: "hint" }, r.started.replace("T", " ")), h("td", {}, r.message, r.imported ? h("span", { class: "tag" }, IMPORTED[r.imported] || r.imported) : null,
+            r.forked_from ? h("span", { class: "tag", title: `a fork of ${r.forked_from}` }, `fork, round ${r.fork_step}`) : null),
+          h("td", { class: "hint" }, r.model),
           h("td", { class: "n" }, r.steps), h("td", { class: "n" }, fmt(r.tokens)), h("td", { class: r.ok ? "pass" : "fail" }, r.ok ? "" : "failed"))))) :
-        h("p", { class: "note" }, "No runs yet. Send a message in the cockpit."));
+        h("p", { class: "note" }, "No runs yet. Send a message in the cockpit."),
+      await importPanel());
+  }
+
+  // Every earlier conversation, by its words (a full-text index over every message).
+  function searchBox() {
+    const out = h("div", { role: "status" });
+    const input = h("input", { type: "search", placeholder: "Search every conversation, e.g. Atlas migration", "aria-label": "Search every conversation" });
+    const run = async () => {
+      if (!input.value.trim()) return put(out);
+      const r = await api.searchHistory(input.value.trim());
+      put(out, r.hits.length ? h("ul", { class: "hits" }, r.hits.map((x) => h("li", {},
+        h("span", { class: "hint" }, `${x.when} · `), h("b", {}, x.asked.slice(0, 120)),
+        h("div", { class: "hint" }, x.answered.slice(0, 200)),
+        x.turn_id ? h("button", { class: "linkish", onclick: () => actions.replayRun(x.turn_id) }, "Replay that turn") : null)))
+        : h("p", { class: "hint" }, "Nothing matches."));
+    };
+    return h("form", { class: "editor", style: "margin:18px 0", onsubmit: (e) => { e.preventDefault(); run(); } },
+      h("h2", {}, "Search every conversation"),
+      h("div", { class: "row" }, input, h("button", { type: "submit" }, "Search")),
+      h("p", { class: "hint" }, "Every message is in a full-text index (SQLite FTS5). The agent uses the same search when you ask \"what did we talk about regarding…\"."),
+      out);
+  }
+
+  // Another agent's runs, on this board: a Claude Code session, a Codex rollout, or OpenTelemetry spans.
+  async function importPanel() {
+    const result = h("div", { role: "status" });
+    const say = (r) => put(result, r.error ? h("p", { class: "fail" }, r.error) : [
+      h("p", { class: "pass" }, `Imported ${r.runs.length} run(s). Pick one to replay it.`),
+      h("ul", {}, r.runs.map((x) => h("li", {}, h("button", { class: "linkish", onclick: () => actions.replayRun(x.turn_id) }, x.message.slice(0, 90)), ` (${x.steps} steps)`)))]);
+    const file = h("input", { type: "file", accept: ".jsonl,.json", "aria-label": "A session or trace file",
+      onchange: async () => {
+        const chosen = file.files[0];
+        if (!chosen) return;
+        if (chosen.size > 30_000_000) return say({ error: "That file is larger than 30 MB." });
+        put(result, h("p", { class: "hint" }, `Reading ${chosen.name}…`));
+        const r = await api.importRuns({ name: chosen.name, text: await chosen.text() });
+        say(r);
+        if (!r.error) setTimeout(show, 1200);
+      } });
+    const found = (await api.foundRuns().catch(() => ({ found: [] }))).found || [];
+    return h("div", { class: "editor", style: "margin-top:22px" },
+      h("h2", {}, "Replay another agent's run"),
+      h("p", { class: "note" }, "The agents you already use keep a record of every run. Bring one in and watch it on this board, step by step: Claude Code sessions (~/.claude/projects), Codex rollouts (~/.codex/sessions), or any agent that exports OpenTelemetry GenAI spans. Only what that record holds is shown; nothing is invented."),
+      api.static ? h("p", { class: "hint" }, "The recorded demo cannot read files: the runs marked Claude Code, Codex and OpenTelemetry above are recorded examples. Run it in this browser, or install Loopwright, to bring in your own.") :
+        h("label", { class: "field" }, h("span", {}, "A .jsonl session or OTLP .json trace"), file),
+      found.length ? h("div", {}, h("h3", {}, "Found on this computer"),
+        h("table", { class: "grid" }, h("tbody", {}, found.map((f) => h("tr", {},
+          h("td", {}, f.label), h("td", { class: "hint" }, f.project || f.path.split("/").slice(-1)[0]),
+          h("td", { class: "hint" }, new Date(f.modified * 1000).toLocaleString()),
+          h("td", { class: "n" }, `${Math.max(1, Math.round(f.size / 1024))} KB`),
+          h("td", {}, h("button", { class: "linkish", onclick: async () => { const r = await api.importRuns({ detected: f.path }); say(r); if (!r.error) setTimeout(show, 1200); } }, "Import"))))))) : null,
+      result);
   }
   return { show };
 }

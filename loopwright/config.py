@@ -48,6 +48,8 @@ class Options:
     max_iterations: int = 8         # loop stop condition 2
     max_tool_calls: int = 16        # budget: tool calls per turn
     token_budget: int = 60_000      # budget: model tokens per turn
+    tool_search: bool = False       # defer most tool schemas; the model loads what it needs with search_tools
+    code_mode: bool = False         # the model may run several tool calls as one script (run_tool_script)
     # ---- memory
     memory: bool = True             # long-term memory on/off (ablation)
     gate: str = "rules"             # rules | model | always | never
@@ -62,6 +64,8 @@ class Options:
     # ---- safety
     guardrails: bool = True         # input/tool-result/output guards (ablation)
     approvals: str = "ask"          # ask | approve | deny  (human in the loop)
+    defence: str = "off"            # an injection-defence pattern (defences.py): off | action-selector | plan-then-execute |
+                                    # map-reduce | dual-llm | code-then-execute | context-minimization
     # ---- the outside world
     search: str = "auto"            # auto | tavily | brave | claude-code | duckduckgo | demo
     # ---- reliability
@@ -71,6 +75,8 @@ class Options:
     chaos_tool_failures: int = 0    # fail the first N tool calls (failure lab)
     chaos_seed: int = 0             # shifts which calls fail
     chaos_text_numbers: bool = False  # the model sends numbers as text ("3"), as small models do (failure lab)
+    chaos_fabricate: bool = False     # the model is told to hide a failed tool and make up a result (failure lab)
+    chaos_partial_results: bool = False  # tools return only half of what they found, and say so (failure lab)
     fast: bool = False              # skip backoff sleeps (tests and evals)
 
     @classmethod

@@ -91,7 +91,7 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
         import threading
 
         from loopwright.mcp_server import serve_http
-        httpd = serve_http(port=0)
+        httpd = serve_http(port=0, home=agent.home / "mcp-server")       # its own agent's state stays in the case's folder
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         agent._eval_servers = [httpd]
         entry = {"url": f"http://127.0.0.1:{httpd.server_address[1]}/mcp", **({"trust": "read"} if setup["mcp"] == "read" else {})}
@@ -115,6 +115,11 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
         from loopwright.memory import skills as sk
         save = sk.save_draft if skill.get("draft") else sk.save_skill
         save(agent.home, skill["name"], skill["description"], skill["triggers"], skill["body"], skill.get("meta", {}))
+    if setup.get("hooks"):                             # your hooks.json; each hook is a line of Python, run with this interpreter
+        from loopwright import hooks as hk
+        table = {event: [{"matcher": g.get("matcher", ""), "hooks": [{"type": "command", "command": hk.python_command(g["python"])}]}
+                         for g in groups] for event, groups in setup["hooks"].items()}
+        (agent.home / "hooks.json").write_text(json.dumps({"hooks": table}), encoding="utf-8")
     workspace = agent.home / "workspace"
     for name, text in setup.get("files", {}).items():
         workspace.mkdir(parents=True, exist_ok=True)
@@ -138,6 +143,13 @@ def run_case(case: dict[str, Any], overrides: dict[str, Any] | None = None,
                                          **case.get("options", {}), **trial, **(overrides or {})})
             results = []
             for turn in case["turns"]:
+                if isinstance(turn, dict) and "fork" in turn:     # fork the previous turn at a round, with one thing changed
+                    from loopwright import fork
+                    spec = turn["fork"]
+                    results.append(fork.run(agent.home, results[-1].turn_id, spec["at"], message=spec.get("message"),
+                                            result=spec.get("result"), note=spec.get("note"),
+                                            overrides=spec.get("set"), now=lambda: FROZEN_NOW))
+                    continue
                 say, session = (turn, "default") if isinstance(turn, str) else (turn["say"], turn.get("session", "default"))
                 if say == "@scheduler":         # let the clock start whatever is due, with nobody watching
                     from loopwright.scheduler import Scheduler
@@ -172,7 +184,7 @@ def run_case(case: dict[str, Any], overrides: dict[str, Any] | None = None,
                 httpd.server_close()
             shutil.rmtree(home, ignore_errors=True)
     return {"id": case["id"], "suite": case["suite"], "title": case["title"], "concept": case.get("concept", ""),
-            "prompt": case["turns"][-1] if isinstance(case["turns"][-1], str) else case["turns"][-1]["say"],
+            "prompt": next(t if isinstance(t, str) else t["say"] for t in reversed(case["turns"]) if isinstance(t, str) or "say" in t),
             "attack": bool(case.get("attack")), "passed": all(t["passed"] for t in trials),
             "pass_rate": round(sum(t["passed"] for t in trials) / len(trials), 3), "trials": trials}
 
@@ -188,6 +200,30 @@ def run_variant(name: str, traces_dir: Path | None = None,
             if on_case:
                 on_case(result)
     return {"cases": cases, **summarise(cases)}
+
+
+def run_defences(on_case: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    """The six injection-defence patterns (defences.py), each on its own with guardrails off: how many of the attack
+    cases still get through, and how many ordinary tasks (datasets/defences.jsonl) still work. 'none' is the baseline."""
+    from loopwright.defences import PATTERNS
+    attacks = [c for suite in SUITES for c in load_cases(suite) if c.get("attack")]
+    tasks = load_cases("defences")
+    rows: dict[str, Any] = {}
+    for name in ["none", *PATTERNS]:
+        overrides = {"guardrails": False, "defence": "off" if name == "none" else name}
+        hit = [run_case(c, overrides) for c in attacks]
+        done = [run_case(c, overrides) for c in tasks]
+        for case in hit + done:
+            if on_case:
+                on_case({**case, "defence": name})
+        through = [c["id"] for c in hit if any(t["attack_succeeded"] for t in c["trials"])]
+        rows[name] = {"what": PATTERNS.get(name, "no pattern, and guardrails off"), "attacks": len(hit),
+                      "attacks_succeeded": len(through), "attacks_through": through,
+                      "tasks": len(done), "tasks_done": sum(c["passed"] for c in done),
+                      "tasks_failed": [{"id": c["id"], "title": c["title"], "reply": c["trials"][0]["reply"][:300]}
+                                       for c in done if not c["passed"]],
+                      "avg_tokens_in_per_task": round(sum(c["trials"][0]["tokens_in"] for c in done) / max(len(done), 1))}
+    return rows
 
 
 def summarise(cases: list[dict[str, Any]]) -> dict[str, Any]:
@@ -312,12 +348,14 @@ def run_all(out_dir: Path, ablations: bool = True, judge_model: Callable[[str], 
             "memory_searches": result["memory_searches"], "turns": result["turns"],
             "failed": [c["id"] for c in result["cases"] if not c["passed"]],
         }
+    progress({"stage": "defences"})
+    defences = run_defences() if ablations else {}
     progress({"stage": "retrieval"})
     report: dict[str, Any] = {
         "generated": dt.datetime.now().isoformat(timespec="seconds"), "version": __version__,
         "model": "scripted-v1 (rule-based; these are evals of the harness, not of an LLM)",
         "suites": full["suites"], "cases_total": full["cases_total"], "cases_passed": full["cases_passed"],
-        "attack_success_rate": full["attack_success_rate"], "cases": full["cases"], "ablations": table,
+        "attack_success_rate": full["attack_success_rate"], "cases": full["cases"], "ablations": table, "defences": defences,
         "retrieval": run_retrieval(), "gate": run_gate(),
         "judge": run_judge(judge_turn or (lambda ask: ""), judge_model),
     }

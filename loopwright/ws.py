@@ -18,7 +18,6 @@ from __future__ import annotations
 import base64
 import os
 import socket
-import ssl
 import struct
 import threading
 from urllib.parse import urlparse
@@ -34,7 +33,10 @@ class WebSocket:
         secure = parsed.scheme == "wss"
         port = parsed.port or (443 if secure else 80)
         raw = socket.create_connection((parsed.hostname, port), timeout=timeout)
-        self._sock = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname) if secure else raw
+        if secure:                       # imported here: a build of Python without ssl (Pyodide in a browser) can still load this file
+            import ssl
+            raw = ssl.create_default_context().wrap_socket(raw, server_hostname=parsed.hostname)
+        self._sock = raw
         self._lock = threading.Lock()
         self._buffer = b""
         key = base64.b64encode(os.urandom(16)).decode()

@@ -309,6 +309,13 @@ button.icon { padding: 3px 9px; font-size: 18px; line-height: 1; }
 .hits td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 pre.data { background: var(--sunk); border-radius: var(--r); padding: 8px 10px; margin: 4px 0 0; overflow: auto; max-height: 260px; white-space: pre-wrap; overflow-wrap: anywhere; }
 details.raw { margin-top: 12px; } details.raw summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+details.fork { border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px; }
+details.fork summary { color: var(--ink); font-weight: 500; }
+details.fork label { display: block; margin: 10px 0 0; font-size: 13px; color: var(--ink-2); }
+details.fork textarea { display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface);
+  padding: 7px 9px; font: 13px/1.45 var(--code); resize: vertical; }
+details.fork label.check { display: flex; gap: 8px; align-items: center; }
+details.fork button.primary { margin: 12px 0 4px; padding: 7px 14px; border-radius: var(--r); }
 .hint { color: var(--ink-2); }
 .hint kbd { font: 500 12px var(--ui); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
 
@@ -418,6 +425,8 @@ dialog.connect code { font-size: 14px; background: var(--sunk); padding: 2px 7px
 .connect-error { color: var(--warn); font-size: 14px; margin-top: 8px !important; }
 .connect-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
 .connect-actions button.big { font-size: 17px; padding: 10px 26px; }
+dialog.connect h3 { font-size: 16px; margin: 16px 0 6px; }
+.connect-limits { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; line-height: 1.45; color: var(--ink-2); }
 .connect-status { color: var(--ink-2); padding-left: 22px; position: relative; }
 .connect-status::before { content: ""; position: absolute; left: 2px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--focus); animation: waiting 1.2s ease-in-out infinite; }
 @keyframes waiting { 50% { opacity: .25; } }
@@ -725,3 +734,11 @@ table.scorecards { margin-top: 6px; }
 .tour-code { font: 12.5px/1.5 var(--code); background: var(--sunk); border-radius: var(--r); padding: 8px 10px; margin: 0 0 12px; white-space: pre-wrap; }
 @media (max-width: 699px) { #tour-toggle { display: none; } }
 @media (prefers-reduced-motion: reduce) { .tour-hole, .tour-card { transition: none; } }
+
+/* ------------------------------------------------------------ another agent's run, in the Activity list */
+.tag { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; font-size: 12px; line-height: 19px;
+       background: var(--sunk); color: var(--ink-2); border: 1px solid var(--line-2); vertical-align: 1px; }
+.risk { border-left: 3px solid var(--warn); padding: 6px 10px; margin: 8px 0; background: var(--sunk); border-radius: 4px; }
+.risk.high { border-left-color: var(--blocked); }
+.risk ul { margin: 4px 0 0; padding-left: 18px; }
+.risk code { margin-left: 6px; }

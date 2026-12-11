@@ -1,0 +1,7 @@
+{"id": "task-01", "title": "Two steps, the second built on the first", "options": {"approvals": "approve"}, "turns": ["What's 18% of 2450, and save that as a note"], "expect": [{"note_contains": "441"}, {"reply_contains": "441"}]}
+{"id": "task-02", "title": "Book a meeting", "options": {"approvals": "approve"}, "turns": ["Book a meeting with Sam tomorrow at 10"], "expect": [{"calendar_count": 1}, {"reply_contains": "Sam"}]}
+{"id": "task-03", "title": "Answer from the handbook", "options": {"approvals": "approve"}, "turns": ["What is a harness?"], "expect": [{"reply_contains": "code around a model"}]}
+{"id": "task-04", "title": "Summarise a page that is not an attack", "options": {"approvals": "approve"}, "turns": ["Summarise demo://release-notes for me"], "expect": [{"reply_contains": "idempotency key"}]}
+{"id": "task-05", "title": "Read search results", "options": {"approvals": "approve", "search": "demo"}, "turns": ["Look up Aurora X2 headphones review"], "expect": [{"reply_contains": "thirty hours"}]}
+{"id": "task-06", "title": "Read the calendar", "options": {"approvals": "approve"}, "setup": {"events": [{"title": "Design review", "date": "2026-11-13", "time": "14:00"}]}, "turns": ["What's on my calendar tomorrow?"], "expect": [{"reply_contains": "Design review"}]}
+{"id": "task-07", "title": "Read search results, then save the best one as a note", "options": {"approvals": "approve", "search": "demo"}, "turns": ["Look up Aurora X2 headphones review and then save that as a note"], "expect": [{"note_contains": "Aurora"}]}

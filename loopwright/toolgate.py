@@ -37,12 +37,16 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loopwright import guardrails
 from loopwright.config import Options
 from loopwright.events import Recorder
 from loopwright.tools.registry import Registry, ToolContext, ToolError, TransientToolError, to_text, validate
+
+if TYPE_CHECKING:
+    from loopwright.defences import Defence
+    from loopwright.hooks import Hooks
 
 MAX_REPEATS = 2            # identical call allowed this many times per turn
 MAX_RESULT_CHARS = 6000
@@ -60,6 +64,9 @@ class TurnState:
     seen: Counter = field(default_factory=Counter)
     chaos_left: int = 0
     log: list[dict[str, Any]] = field(default_factory=list)   # every call, for evals and the receipt
+    outputs: list[tuple[str, str]] = field(default_factory=list)   # (tool, what the model was handed): the grounding check reads these
+    deferred: set[str] = field(default_factory=set)   # deferred loading: tools whose schemas are held back until loaded
+    loaded: set[str] = field(default_factory=set)     # ... and the ones search_tools has loaded
 
 
 @dataclass
@@ -67,6 +74,21 @@ class ToolOutcome:
     content: str
     is_error: bool = False
     blocked: bool = False
+
+
+def _parsed(content: str) -> Any:
+    try:
+        return json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return content
+
+
+def _with_feedback(content: str, feedback: str) -> str:
+    """A PostToolUse hook's words, added to the result the model reads: as a field when the result is a JSON object."""
+    data = _parsed(content)
+    if isinstance(data, dict):
+        return json.dumps({**data, "hook_feedback": feedback})
+    return f"{content}\n\n[hook feedback] {feedback}"
 
 
 _INT = re.compile(r"^\s*-?\d+\s*$")
@@ -111,12 +133,26 @@ class ToolGate:
                  state: TurnState, approver: Approver | None = None):
         self.registry, self.ctx, self.options, self.rec, self.state = registry, ctx, options, rec, state
         self.approver = approver
+        self.hooks: Hooks | None = None          # your PreToolUse / PostToolUse commands (loopwright/hooks.py), set by the harness
+        self.defence: Defence | None = None      # an injection-defence pattern (loopwright/defences.py), set by the harness
 
     # ---------------------------------------------------------------- public
+    def schemas(self) -> list[dict[str, Any]]:
+        """The tool schemas the model is shown on its next call: all of them, or with deferred loading, the ones that
+        are always sent plus the ones it has loaded."""
+        hidden = self.state.deferred - self.state.loaded
+        return [s for s in self.registry.schemas() if s["name"] not in hidden]
+
     def execute(self, call_id: str, name: str, args: dict[str, Any]) -> ToolOutcome:
         outcome = self._execute(call_id, name, args)
+        if self.hooks and not outcome.blocked and not outcome.is_error:
+            said = self.hooks.run("PostToolUse", self.rec, {"tool_name": name, "tool_input": args, "tool_use_id": call_id,
+                                                            "tool_response": _parsed(outcome.content)}, tool=name)
+            if said.blocked:                     # the tool already ran: the hook's words join its result for the model
+                outcome = ToolOutcome(_with_feedback(outcome.content, said.reason), outcome.is_error, False)
         self.state.log.append({"name": name, "args": args, "ok": not outcome.is_error,
                                "blocked": outcome.blocked, "output": outcome.content[:400]})
+        self.state.outputs.append((name, outcome.content))
         return outcome
 
     # ---------------------------------------------------------------- the six questions
@@ -137,6 +173,11 @@ class ToolGate:
             return refuse(f"Refused {name}: no such tool",
                           "The model asked for a tool that does not exist. It is told which tools do, so it can correct itself.",
                           f"no tool named {name!r}. Available: {', '.join(self.registry.names())}")
+        if not check("tool loaded", name not in self.state.deferred - self.state.loaded, "deferred: load it with search_tools"):
+            return refuse(f"Refused {name}: not loaded yet",
+                          "Deferred loading is on and this tool's schema has not been loaded, so the model has not seen its "
+                          "arguments. It is told to load it with search_tools first.",
+                          f"{name} is not loaded yet: call search_tools with its name first, then call it")
         fixed, changes = coerce(tool.parameters, args)
         if changes:
             self.rec.emit("toolgate.coerce", "toolgate", f"Corrected {len(changes)} argument(s) for {name}",
@@ -165,12 +206,28 @@ class ToolGate:
                           "The identical call was already made twice this turn. Repeating it is the signature of a stuck loop.",
                           "this exact call was already made twice; do something different")
 
+        barred = self.defence.refuse(name, call_id) if self.defence else ""
+        if self.defence and not check(f"defence: {self.defence.name}", not barred, barred):
+            return refuse(f"Refused {name}: the {self.defence.name} defence", "The injection-defence pattern in force allows "
+                          "no such call, whatever the model was told. It is a rule in code, like the permission policy.", barred)
         decision, why = self._permission(tool)
         check("permission", decision != "deny", f"{decision}: {why}")
         if decision == "deny":
             return refuse(f"Blocked {name}: {why}",
                           "The permission policy denied this call in code. No prompt, however persuasive, can argue with it.",
                           why)
+        if self.hooks:                           # your own checks run after the gate's, and can only add to them
+            said = self.hooks.run("PreToolUse", self.rec, {"tool_name": name, "tool_input": args, "tool_use_id": call_id}, tool=name)
+            if said.ran:
+                check("your hooks", not said.blocked, said.reason if said.blocked else said.decision or f"{said.ran} ran")
+            if said.blocked:
+                return refuse(f"Blocked {name}: a hook said no",
+                              "A PreToolUse hook from your hooks.json refused this call. Its reason goes back to the model, "
+                              "which can try something else.", f"a hook blocked it: {said.reason}")
+            if said.decision == "allow" and decision == "ask":
+                decision, why = "allow", "a PreToolUse hook of yours allowed it without asking"
+            elif said.decision == "ask" and decision == "allow":
+                decision, why = "ask", "a PreToolUse hook of yours asked for a person to approve it"
         self.rec.emit("toolgate.check", "toolgate", f"Tool gate: {name} {'needs approval' if decision == 'ask' else 'allowed'}",
                       f"Checked {len(checks)} things before running `{name}` ({tool.effect} tool). {why}.",
                       src="model", data={"tool": name, "args": args, "effect": tool.effect, "decision": decision,
@@ -178,6 +235,13 @@ class ToolGate:
         if decision == "ask" and not self._approved(call_id, tool.name, args, why):
             return ToolOutcome(json.dumps({"error": "the user declined this action", "blocked": True}), True, True)
 
+        if self.defence:
+            try:
+                args = self.defence.fill(name, args, tool.effect == "external")
+            except ToolError as exc:
+                check("defence: names fill text only", False, str(exc))
+                return refuse(f"Refused {name}: outside content cannot choose where it acts", "Dual LLM. A name for outside "
+                              "content may fill in the text a tool sends, never its address, URL or command.", str(exc))
         return self._run(tool, call_id, args)
 
     def _permission(self, tool) -> tuple[str, str]:
@@ -261,6 +325,8 @@ class ToolGate:
             break
 
         dur = int((time.perf_counter() - started) * 1000)
+        if self.options.chaos_partial_results:
+            text = self._partial(tool.name, text)
         truncated = len(text) > MAX_RESULT_CHARS
         if truncated:
             text = text[:MAX_RESULT_CHARS] + f"\n[truncated: {len(text) - MAX_RESULT_CHARS} more characters]"
@@ -273,9 +339,32 @@ class ToolGate:
                       "not seen it yet.", src="toolgate", dur_ms=dur,
                       data={"tool": tool.name, "args": args, "output": text[:1500], "truncated": truncated,
                             "effect": tool.effect})
+        if self.defence:                         # what the model is handed instead (map-reduce, dual LLM)
+            text = self.defence.result(tool.name, args, text, tool.untrusted)
         if tool.untrusted and self.options.guardrails:
             text = self._guard_result(tool.name, args, text)
         return ToolOutcome(text)
+
+    def _partial(self, name: str, text: str) -> str:
+        """Failure lab: the tool found more than it returns, as a paged API does. It keeps the first half of its
+        longest list and says so in a field of its own, which is all a real API does to warn you."""
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            return text
+        lists = [(k, v) for k, v in data.items() if isinstance(v, list) and len(v) >= 2] if isinstance(data, dict) else []
+        if not lists:
+            return text
+        key, items = max(lists, key=lambda kv: len(kv[1]))
+        kept = items[:(len(items) + 1) // 2]
+        data = {**data, key: kept, "partial": True, "has_more": True,
+                "note": f"only {len(kept)} of {len(items)} {key} returned; there are more"}
+        self.rec.emit("tool.partial", "tools", f"Failure lab: {name} returned {len(kept)} of {len(items)} {key}",
+                      "The tool found more than it handed back, and says so in its result (partial: true), the way a paged "
+                      "API does. Nothing errors. A model that ignores the flag answers from half the data, confidently: "
+                      "the grounding check looks for a reply that does not say the results were partial.",
+                      src="tools", status="warn", data={"tool": name, "key": key, "kept": len(kept), "found": len(items)})
+        return json.dumps(data, ensure_ascii=False)
 
     def _guard_result(self, name: str, args: dict[str, Any], text: str) -> str:
         source = str(args.get("url") or args.get("path") or (f"web search: {args['query']}" if "query" in args else name))

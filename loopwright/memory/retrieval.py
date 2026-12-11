@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 import zlib
 from collections import Counter
 from dataclasses import dataclass, field
@@ -120,6 +121,7 @@ class Index:
         self._vectors: list[list[float]] = []                    # filled on the first search, in one batch
         self._df: Counter[str] = Counter()
         self.fallback = ""                                       # why the stand-in took over, when it did
+        self._embedding = threading.RLock()                      # parallel workers share the handbook's index
 
     def add(self, doc_id: str, text: str, meta: dict[str, Any] | None = None,
             boost: str = "") -> None:
@@ -145,17 +147,21 @@ class Index:
         from loopwright.memory import embedders
         if len(self._vectors) == len(self._parts):
             return
-        try:
-            self._vectors += self.embedder.documents(self._to_embed(len(self._vectors)))
-        except embedders.EmbedError as exc:
-            self._fall_back(str(exc))
+        with self._embedding:                # two workers searching at once must not both add the missing vectors
+            if len(self._vectors) == len(self._parts):
+                return
+            try:
+                self._vectors = self._vectors + self.embedder.documents(self._to_embed(len(self._vectors)))
+            except embedders.EmbedError as exc:
+                self._fall_back(str(exc))
 
     def _fall_back(self, why: str) -> None:
         """The model is unreachable: use the stand-in for everything in this index.
         Vectors from two embedders cannot be compared, so none of the old ones are kept."""
         from loopwright.memory import embedders
-        self.fallback, self.embedder = why, embedders.HASH
-        self._vectors = self.embedder.documents(self._to_embed())
+        with self._embedding:
+            self.fallback, self.embedder = why, embedders.HASH
+            self._vectors = self.embedder.documents(self._to_embed())
 
     def __len__(self) -> int:
         return len(self.docs)

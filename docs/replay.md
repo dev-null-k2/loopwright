@@ -62,8 +62,61 @@ If a turn stops for your approval, the player jumps to that step and waits there
 
 ## What replay is not
 
-A replay shows the record. It does not call the model again. To find out whether a change fixes a failure, add
-the case to an eval and run it several times: see [evals.md](evals.md).
+A replay shows the record. It does not call the model again. To find out whether a change fixes a failure, fork
+the run (below), or add the case to an eval and run it several times: see [evals.md](evals.md).
+
+## Fork: the same run, with one thing changed
+
+Every round of the loop in a recorded turn has **Fork from this round** in its step details. Change your message,
+what the tool just before it returned, add one instruction, or switch to the model picked at the top, and the loop
+runs again from that round. Everything before it is exactly as recorded; only what you changed differs, so any
+difference in what follows comes from that change (or from the model varying on its own: fork with no change to
+see how much).
+
+How it is exact: the trace keeps the conversation as it stood at the end of the turn (`end.conversation`), and
+every model call keeps a copy of the newest messages it read and how many it was sent. The messages before round N
+are the first `message_count` of the conversation with those copies laid over them, so a long tool result the loop
+trimmed later is back as the model read it. The loop then resumes from round N as `loopwright resume` does after a
+crash, and a `fork.start` step records what changed ([`fork.py`](../loopwright/fork.py)).
+
+Where it runs: in a scratch copy of your state (memory, settings, skills, hooks, workspace), so it books, sends and
+remembers nothing real. It is a copy of your state now, not as it was then. Tools you added (plugins and MCP
+servers) are left out, because they reach other systems. The fork's trace is kept with your runs, tagged as a fork
+of the original.
+
+```bash
+loopwright fork last                                          # list the rounds
+loopwright fork last --at 2 --result '{"error": "the calendar is down"}'
+loopwright fork <turn> --at 1 --message "Book it for Friday instead"
+loopwright fork <turn> --at 3 --note "Answer in one sentence" --set provider=anthropic
+```
+
+## Share: a run as one file
+
+**Share** under a reply (or `loopwright share last`) writes one HTML file that holds the run and a player for it:
+the architecture drawn on a canvas, every step, the reply, the receipt, and buttons to step, scrub and change
+speed. It opens in any browser with nothing to install. The same page makes an animated GIF of itself (an encoder
+is inside it) or a video, and `loopwright share last --gif run.gif` does the GIF from the terminal through a
+headless Chrome. The page leaves out the prompt copies each model call keeps and the conversation, cuts long texts,
+and writes your home folder as `~/.loopwright`; it still holds the message, the reply and what the agent read on
+the way, so read it before you post it anywhere public.
+
+## Runs from other agents
+
+`loopwright runs import <file>` (or Activity, Import) turns another agent's record into a Loopwright trace and
+replays it on the same board: a Claude Code session (`~/.claude/projects/*/*.jsonl`), a Codex rollout
+(`~/.codex/sessions/.../rollout-*.jsonl`), or an OpenTelemetry trace that follows the GenAI conventions
+(`invoke_agent`, `chat` and `execute_tool` spans). Model calls, their thinking and tool calls, tool results and
+errors, a declined tool, compactions and sub-agent work map to Loopwright's steps; an `import.source` step says
+where it came from. `loopwright runs found` lists the sessions in those usual places on this computer. Imported
+runs can be replayed, shared and exported, not forked: Loopwright did not run them.
+
+## AG-UI
+
+`loopwright export last --format agui` turns a recorded turn into the event stream of the AG-UI protocol, and
+`POST /api/agui` runs a new turn from an AG-UI `RunAgentInput` and streams those events as it runs, so an AG-UI
+front end can drive Loopwright. Rounds become steps, tool calls carry their arguments and results, workers become
+sub-agents, and every Loopwright step also goes out as a `CUSTOM` event ([`agui.py`](../loopwright/agui.py)).
 
 ## In the terminal
 
@@ -71,4 +124,7 @@ the case to an eval and run it several times: see [evals.md](evals.md).
 loopwright runs                    # list traces
 loopwright replay last             # step through the latest, with explanations
 loopwright replay <turn-id> --speed 0 --brief
+loopwright share last --gif run.gif
+loopwright fork last --at 2 --note "..."
+loopwright runs import ~/.claude/projects/<project>/<session>.jsonl
 ```

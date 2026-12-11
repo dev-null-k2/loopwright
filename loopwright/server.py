@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from loopwright import __version__, otel, qr, scheduler, tunnel, workflows, workshop
+from loopwright import __version__, agui, otel, qr, runs_import, scheduler, share, tunnel, workflows, workshop
 from loopwright.config import PACKAGE_DIR, Options, home_dir
 from loopwright.context import IDENTITY, load_identity
 from loopwright.evals import compare as eval_compare
@@ -67,7 +67,7 @@ from loopwright.events import STAGES, list_traces, read_trace, trace_dir
 from loopwright.gateways.chat import CHANNELS
 from loopwright.harness import Agent
 from loopwright.learn import PILLARS, coach, load_concepts, load_interview, load_lessons
-from loopwright.memory import importers, skill_learning
+from loopwright.memory import importers, skill_learning, skill_safety
 from loopwright.memory import skills as sk
 from loopwright.memory import subjects as subj
 from loopwright.memory.skills import delete_skill, export_skills, fetch_skill, install_skill, load_skills, save_skill
@@ -257,8 +257,10 @@ class App:
         live = [{**s.to_json(self.home), "stats": stats.get(s.name, blank),
                  "versions": len(list((self.home / "skills" / s.name / "history").glob("v*.md")))}
                 for s in load_skills(self.home)]
+        quarantined = [{**s.to_json(self.home), "quarantine": skill_safety.quarantined(self.home, s.name), "stats": stats.get(s.name, blank)}
+                       for s in sk.load_quarantined(self.home)]
         return {"skills": live, "drafts": [sk.draft_view(self.home, d) for d in sk.load_drafts(self.home)],
-                "hubs": sk.hubs(self.home), "learning": True}
+                "quarantined": quarantined, "hubs": sk.hubs(self.home), "learning": True}
 
     def import_files(self, body: dict[str, Any]) -> tuple[str, list[tuple[str, str]]]:
         """What to import: files sent from the page, text pasted into it, or the files found in a source's default
@@ -385,10 +387,13 @@ class App:
         turns, ms, tokens, cost, known_cost, steps = 0, 0, 0, 0.0, True, 0
         gate = {"retrieve": 0, "skip": 0}
         tools: dict[str, dict[str, int]] = {}
+        advice: dict[str, dict[str, Any]] = {}             # cost.advice across every turn: what would have saved the most
         for path in trace_dir(self.home).glob("*.jsonl"):
             try:
                 trace = read_trace(path)
             except (OSError, json.JSONDecodeError):
+                continue
+            if trace["turn"].get("imported"):           # another agent's run, brought in to replay: not this agent's numbers
                 continue
             receipt = trace["end"].get("receipt") or {}
             turns += 1
@@ -402,13 +407,19 @@ class App:
             for e in trace["events"]:
                 if e["kind"] == "memory.gate" and e["data"].get("mode") != "off":
                     gate["retrieve" if e["data"].get("retrieve") else "skip"] += 1
+                elif e["kind"] == "cost.advice":
+                    for tip in e["data"].get("tips", []):
+                        row = advice.setdefault(tip["kind"], {"kind": tip["kind"], "turns": 0, "tokens": 0, "how": tip.get("how", ""), "say": tip["say"]})
+                        row["turns"] += 1
+                        row["tokens"] += tip.get("tokens", 0)
                 elif e["kind"] in ("tool.run", "tool.error", "toolgate.refuse") and e.get("span") == "main":
                     row = tools.setdefault(e["data"].get("tool", "?"), {"ran": 0, "failed": 0, "refused": 0})
                     row[{"tool.run": "ran", "tool.error": "failed", "toolgate.refuse": "refused"}[e["kind"]]] += 1
         return {"turns": turns, "avg_ms": round(ms / turns) if turns else 0, "tokens": tokens, "steps": steps,
                 "cost_usd": round(cost, 4) if known_cost else None, "gate": gate,
                 "tools": [{"name": k, **v} for k, v in sorted(tools.items(), key=lambda kv: -kv[1]["ran"])],
-                "tool_calls": sum(v["ran"] + v["failed"] for v in tools.values()), "counts": self.agent.store.counts()}
+                "tool_calls": sum(v["ran"] + v["failed"] for v in tools.values()), "counts": self.agent.store.counts(),
+                "advice": sorted(advice.values(), key=lambda a: -a["tokens"])}
 
     def eval_report(self) -> dict[str, Any] | None:
         for path in (self.root / "evals" / "eval-report.json", PACKAGE_DIR.parent / "results" / "eval-report.json"):
@@ -561,9 +572,9 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             self.end_headers()
             self.wfile.write(body)
 
-        def _body(self) -> dict[str, Any]:
+        def _body(self, limit: int = 1_000_000) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length") or 0)
-            if not length or length > 1_000_000:
+            if not length or length > limit:
                 return {}
             try:
                 data = json.loads(self.rfile.read(length))
@@ -615,16 +626,45 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 return self._json(workshop.overview(root_app.home))
             if path == "/api/runs":
                 return self._json({"runs": list_traces(app.home)})
+            if path == "/api/runs/found":                 # Claude Code and Codex sessions on this computer (their usual places only)
+                return self._json({"found": runs_import.detect() if self._local() else []})
             if path.startswith("/api/runs/"):
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
-                return self._json(read_trace(file)) if file.is_file() else self._json({"error": "no such run"}, 404)
+                if not file.is_file():
+                    return self._json({"error": "no such run"}, 404)
+                trace = read_trace(file)
+                trace["end"].pop("conversation", None)      # the model.call events already show each prompt; forks read it here
+                return self._json(trace)
             if path.startswith("/api/shots/"):
                 return self._shot(app, path.rsplit("/", 1)[1])
             if path.startswith("/api/otlp/"):
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
                 return self._json(otel.to_otlp(read_trace(file))) if file.is_file() else self._json({"error": "no such run"}, 404)
+            if path == "/api/mcp/app":                     # an MCP tool's interface (a ui:// resource), read through its server
+                from loopwright.tools import mcp_client
+                query = parse_qs(url.query)
+                server_name, uri = (query.get("server") or [""])[0], (query.get("uri") or [""])[0]
+                agent = app.agent                          # connections are opened with the agent's extensions
+                connection = mcp_client.OPEN.get(f"{agent.home}::{server_name}")
+                if connection is None:
+                    return self._json({"error": f"no MCP server named {server_name!r} is connected"}, 404)
+                try:
+                    return self._json(connection.read_app(uri))
+                except Exception as exc:
+                    return self._json({"error": f"{type(exc).__name__}: {exc}"}, 400)
+            if path.startswith("/api/agui/"):              # a recorded turn as AG-UI events
+                name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
+                file = trace_dir(app.home) / f"{name}.jsonl"
+                return self._json({"events": agui.from_trace(read_trace(file))}) if file.is_file() else self._json({"error": "no such run"}, 404)
+            if path.startswith("/api/share/"):
+                name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
+                file = trace_dir(app.home) / f"{name}.jsonl"
+                if not file.is_file():
+                    return self._json({"error": "no such run"}, 404)
+                return self._file(share.render(read_trace(file), app.home).encode(), "text/html; charset=utf-8",
+                                  f"loopwright-{name}.html")
             if path == "/api/automations":
                 return self._json(app.automations())
             if path == "/api/compare/report":
@@ -669,6 +709,9 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 return self._json(app.overview())
             if path == "/api/tools":
                 return self._json(app.tools())
+            if path == "/api/history/search":
+                hits, how = app.agent.store.search_history(parse_qs(url.query).get("q", [""])[0], k=12)
+                return self._json({"hits": hits, "how": how})
             if path == "/api/sessions":
                 return self._json({"sessions": app.agent.store.sessions()})
             if path.startswith("/api/sessions/"):
@@ -681,6 +724,14 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             if path == "/api/source":
                 return self._source(parse_qs(url.query).get("path", [""])[0])
             return self._static(path)
+
+        def _file(self, body: bytes, kind: str, name: str) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def _shot(self, app: App, name: str) -> None:
             safe = "".join(ch for ch in name if ch.isalnum() or ch in "-.")
@@ -721,10 +772,14 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             if not self._host_ok() or not self._origin_ok():
                 return self._refuse() if self._page() else self._json({"error": "cross-site request refused"}, 403)
             path = urlparse(self.path).path
-            body = self._body()
+            body = self._body(32_000_000 if path == "/api/runs/import" else 1_000_000)     # another agent's session can be large
             app = root_app.use(str(body.get("space", "main")))
             if path == "/api/chat":
                 return self._chat(app, body)
+            if path == "/api/fork":
+                return self._fork(app, body)
+            if path == "/api/agui":                       # an AG-UI RunAgentInput in, AG-UI events out, as they happen
+                return self._agui(app, body)
             if path == "/api/classroom/reset":
                 root_app.reset_classroom()
                 return self._json({"ok": True})
@@ -843,6 +898,21 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                                           aliases=[str(a) for a in aliases] if isinstance(aliases, list) else None)
                 app.changed_memory()
                 return self._json({"ok": ok}, 200 if ok else 404)
+            if path == "/api/runs/import":
+                try:
+                    if body.get("detected"):              # one the list above named: the page cannot name any other path
+                        known = {f["path"] for f in runs_import.detect()} if self._local() else set()
+                        if body["detected"] not in known:
+                            return self._json({"error": "that file is not one of the sessions found on this computer"}, 400)
+                        rows = runs_import.import_file(app.home, Path(body["detected"]))
+                    else:
+                        text = str(body.get("text", ""))
+                        if not text.strip():
+                            return self._json({"error": "nothing to import (files over 30 MB are not accepted)"}, 400)
+                        rows = runs_import.save(app.home, runs_import.parse(str(body.get("name", "pasted")), text))
+                except (OSError, ValueError) as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"runs": rows})
             if path == "/api/memory/import":
                 # {source, files: [{name, text}] | text | detected: true | data, commit}. Without commit it is a
                 # preview: the real decisions, made on a scratch copy of memory.
@@ -875,15 +945,21 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 _, _, _, _, name, action = (path.split("/") + [""])[:6]
                 try:
                     if action == "approve":
-                        saved = sk.approve_draft(app.home, name, body.get("edits") or None)
+                        saved = sk.approve_draft(app.home, name, body.get("edits") or None, confirm_risk=bool(body.get("confirm_risk")))
                         return self._json({"ok": True, "name": saved.parent.name, "version": sk.parse_skill(saved).version})
                     if action == "discard":
                         return self._json({"ok": sk.discard_draft(app.home, name)})
+                    if action == "test":              # replay it on earlier requests, in scratch copies, before approving
+                        return self._json(skill_safety.replay_test(app.home, name, str(body.get("provider") or "scripted")))
                 except KeyError as exc:
                     return self._json({"error": str(exc.args[0])}, 404)
+                except PermissionError as exc:
+                    return self._json({"error": str(exc), "needs_confirm": True}, 400)
                 except ValueError as exc:
                     return self._json({"error": str(exc)}, 400)
-                return self._json({"error": "approve or discard"}, 404)
+                return self._json({"error": "approve, discard or test"}, 404)
+            if path.startswith("/api/skills/release/"):
+                return self._json({"ok": skill_safety.release(app.home, path.rsplit("/", 1)[1], app.agent.store)})
             if path.startswith("/api/skills/restore/"):
                 try:
                     saved = sk.restore_version(app.home, path.rsplit("/", 1)[1], int(body.get("version", 0)))
@@ -1000,6 +1076,52 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 except Exception as exc:          # never leave the browser hanging on a half-open stream
                     send({"type": "done", "turn_id": "", "ok": False, "receipt": {}, "checks": [],
                           "reply": f"The harness itself raised {type(exc).__name__}: {exc}"})
+
+            self._stream(body, work)
+
+        def _fork(self, app: App, body: dict[str, Any]) -> None:
+            from loopwright import fork
+            turn, step = str(body.get("turn_id", "")), body.get("step")
+            if not turn or not isinstance(step, int):
+                return self._json({"error": "say which turn and which round to fork from"}, 400)
+            edits = {k: (str(body[k]) if body.get(k) is not None else None) for k in ("message", "result", "note")}
+            try:
+                fork.state_at(read_trace(share.find(app.home, turn)), step)       # refuse a bad fork before streaming
+                overrides = fork.settings([f"{k}={v}" for k, v in (body.get("set") or {}).items()])
+            except (fork.ForkError, FileNotFoundError) as exc:
+                return self._json({"error": str(exc)}, 400)
+
+            def work(send: Any) -> None:
+                try:
+                    result = fork.run(app.home, turn, step, **edits, overrides=overrides,
+                                      sinks=[lambda event: send({"type": "event", **event.to_json()})], live=[send],
+                                      approver=root_app.wait_for_approval)
+                    send({"type": "done", "turn_id": result.turn_id, "reply": result.reply, "ok": result.ok,
+                          "receipt": result.receipt, "checks": result.checks})
+                except Exception as exc:
+                    send({"type": "done", "turn_id": "", "ok": False, "receipt": {}, "checks": [],
+                          "reply": f"The fork could not run: {type(exc).__name__}: {exc}"})
+
+            self._stream(body, work)
+
+        def _agui(self, app: App, body: dict[str, Any]) -> None:
+            try:
+                message, thread, run, options = agui.parse_input(body)
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
+
+            def work(send: Any) -> None:
+                stream = agui.Stream(thread, run, message)
+                for event in stream.start():
+                    send(event)
+                try:
+                    result = app.agent.run_turn(message, session=thread, options=options, channel="ag-ui", origin=f"ag-ui:{thread}",
+                                                sinks=[lambda e: [send(x) for x in stream.event(e)]],
+                                                live=[lambda m: [send(x) for x in stream.delta(m)]])
+                    for event in stream.finish(result.reply, result.ok, result.receipt, result.turn_id):
+                        send(event)
+                except Exception as exc:          # the stream must end in RUN_ERROR, never hang open
+                    send({"type": "RUN_ERROR", "timestamp": int(time.time() * 1000), "message": f"{type(exc).__name__}: {exc}"})
 
             self._stream(body, work)
 

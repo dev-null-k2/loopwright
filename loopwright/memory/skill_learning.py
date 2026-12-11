@@ -176,6 +176,21 @@ def _joined(before: str, change: str) -> str:
     return f"{before}; {change}" if before else change
 
 
+def scan_draft(rec: Recorder, name: str, body: str, tools: list[str], description: str) -> dict[str, Any]:
+    """The write-time risk scan (memory/skill_safety.py), recorded as a step, on every draft the agent writes."""
+    from loopwright.memory.skill_safety import risk_scan
+    risk = risk_scan(body, tools, description)
+    rec.emit("skill.scan", "procedural", f"Risk scan of {name}: " + ("nothing found" if risk["level"] == "none" else
+             f"{len(risk['findings'])} finding(s), {risk['level']}"),
+             "A skill rides along in every later matching prompt, so the draft is read for harm before anyone sees it: steps "
+             "that act outside the conversation, lines telling the agent to skip a check, credentials, destructive commands, "
+             "addresses data could go to. "
+             + ("A high finding means approving it takes an explicit confirmation." if risk["level"] == "high" else
+                "Medium findings are shown beside the draft." if risk["level"] == "medium" else ""),
+             src="procedural", status="warn" if risk["level"] != "none" else "ok", data={"name": name, **risk})
+    return risk
+
+
 def learn(home: Path, rec: Recorder, *, message: str, reply: str, tool_log: list[dict[str, Any]], tainted: bool,
           taint_sources: list[str], loaded: list[str], schemas: dict[str, dict[str, Any]], small_model=None) -> list[dict[str, Any]]:
     """After a finished turn: propose a new skill, or a better version of one that was used. Returns what was proposed."""
@@ -195,9 +210,10 @@ def learn(home: Path, rec: Recorder, *, message: str, reply: str, tool_log: list
             continue
         body = skill.body.rstrip() + "\n\n" + "\n".join(new)
         changes = _joined(before, f"adds {len(new)} lesson(s) from turn {rec.turn_id}: a call that failed and the call that fixed it")
+        risk = scan_draft(rec, name, body, live[name].tools, skill.description)
         path = sk.save_draft(home, name, skill.description, skill.triggers, body,
                              {"refines": name, "source": "agent", "from_turn": rec.turn_id, "changes": changes,
-                              "version": str(version), "tools": live[name].tools})
+                              "version": str(version), "tools": live[name].tools, "risk": risk["level"]})
         data = {"name": name, "refines": name, "version": version, "changes": changes, "added": new,
                 "path": str(path), "from_turn": rec.turn_id}
         rec.emit("skill.refine", "procedural", f"Proposed version {version} of {name}",
@@ -256,8 +272,9 @@ def learn(home: Path, rec: Recorder, *, message: str, reply: str, tool_log: list
     name = draft["name"]
     if name in live or name in drafts:
         name = sk.slug(f"{name}-{len([n for n in live if n.startswith(name)]) + 2}")
+    risk = scan_draft(rec, name, draft["body"], tools, draft["description"])
     path = sk.save_draft(home, name, draft["description"], draft["triggers"], draft["body"],
-                         {"source": "agent", "from_turn": rec.turn_id, "tools": tools, "version": "1"})
+                         {"source": "agent", "from_turn": rec.turn_id, "tools": tools, "version": "1", "risk": risk["level"]})
     data = {**draft, "name": name, "tools": tools, "path": str(path), "from_turn": rec.turn_id,
             **({"model_error": by_model_error} if by_model_error else {})}
     rec.emit("skill.propose", "procedural", f"Proposed a new skill: {name} (a draft)",

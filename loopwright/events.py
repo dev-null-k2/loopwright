@@ -237,7 +237,9 @@ def read_trace(path: Path | str) -> dict[str, Any]:
 def list_traces(home: Path, limit: int = 50) -> list[dict[str, Any]]:
     """Newest first, with just enough of each trace to show in a list."""
     rows = []
-    for path in sorted(trace_dir(home).glob("*.jsonl"), reverse=True)[:limit]:
+    files = [(p, p.stat().st_mtime_ns) for p in trace_dir(home).glob("*.jsonl")]
+    # by the time in the name, then by when the file was written: two turns in the same second still come out in order
+    for path, _ in sorted(files, key=lambda f: (f[0].name[:15], f[1], f[0].name), reverse=True)[:limit]:
         try:
             trace = read_trace(path)
         except (OSError, json.JSONDecodeError):
@@ -253,5 +255,8 @@ def list_traces(home: Path, limit: int = 50) -> list[dict[str, Any]]:
             "steps": len(trace["events"]),
             "tokens": receipt.get("tokens_in", 0) + receipt.get("tokens_out", 0),
             "ok": end.get("ok", True),
+            "imported": turn.get("imported", ""),          # another agent's run (loopwright/runs_import.py)
+            "forked_from": (turn.get("forked_from") or {}).get("from", ""),     # a fork of another run (loopwright/fork.py)
+            "fork_step": (turn.get("forked_from") or {}).get("step", 0),
         })
     return rows

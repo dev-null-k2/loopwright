@@ -55,9 +55,25 @@ falls back, on both transports, and the Tools page shows which one each server t
 parameter a server marks `x-mcp-header` is mirrored into an `Mcp-Param-…` header as that revision requires; a tool
 whose marking breaks the rules is left out and listed as such.
 
+**Tasks.** On every modern request the client says it handles the tasks extension
+(`io.modelcontextprotocol/tasks`). A server may then answer a slow `tools/call` with a task: an id and a status. The
+client polls `tasks/get` until it ends, cancels it with `tasks/cancel` after two minutes, and answers a question the
+task asks on the way (status `input_required`, usually "may I do this?") with no, because nobody can be asked in the
+middle of a tool call. Each of those moments is an `mcp.task` step. Loopwright's own server works the other way
+round: to a client that handles tasks, `loopwright_ask` is a task, and an action that needs approval becomes a
+question for that client instead of a refusal.
+
+**Interfaces (MCP Apps).** A tool may name an interface in `_meta.ui.resourceUri`: a `ui://` page of HTML on the
+server. After such a call an `mcp.app` step keeps the call's arguments and result, and its step details have **Show
+the interface**: the cockpit reads the page with `resources/read` and draws it in a sandboxed frame with its own
+origin and the network shut off, then plays the host's part of the protocol (`ui/initialize`, the tool's input and
+result, resizing, opening a link after you agree). The page cannot call tools through this host. Loopwright's own
+server ships one: `loopwright_ask` and `loopwright_trace` name `ui://loopwright/run`, the share page's player, which
+draws the run from the result.
+
 Not supported: signing in to a server with OAuth (pass a token in `headers` instead), the HTTP+SSE transport that
-was retired in 2025, and servers that ask the client a question or for a model call before finishing; such a
-result is reported to the model as an error.
+was retired in 2025, and servers that ask the client a question or for a model call outside a task before
+finishing; such a result is reported to the model as an error.
 
 **What was run.** The client is tested over real HTTP and real pipes against Loopwright's own server and against
 stand-ins for a modern server (strict headers, a streamed answer, a version it has to renegotiate) and an older
@@ -124,6 +140,40 @@ turn.
 | `send_message` | external | Writes to a local outbox; nothing is transmitted |
 | `connect_mcp_server` | external | Starts a program, so it needs approval |
 | `delegate` | read | Up to three parallel workers with read-only tools |
+| `search_history` | read (private) | Full-text search (SQLite FTS5, BM25) over every earlier conversation |
+| `search_tools` | read | With deferred loading on: finds tools by what they do and loads their schemas |
+| `run_tool_script` | read | With code mode on: several tool calls as one restricted Python script; each call still goes through the gate |
+
+## Deferred loading and code mode
+
+Every tool schema in the prompt is paid for again on every round of the loop. With **deferred loading**
+(`tool_search`, a Lab switch) only a handful are sent in full and the rest are listed by name; the model calls
+`search_tools` to load what it needs, and the gate refuses a tool that has not been loaded. With **code mode**
+(`code_mode`) the model can write several steps as one script for `run_tool_script`: a small Python interpreter with
+no imports, no attributes, no `while` and hard limits on steps, calls and text, in which each tool call goes through
+the tool gate like a direct one. Only what the script prints goes back to the model. The receipt step's advice
+says when either would have saved at least 500 tokens ([`tools/discovery.py`](../loopwright/tools/discovery.py)).
+
+## Hooks
+
+`~/.loopwright/hooks.json` runs your own commands at four points of every turn, in the format Claude Code uses:
+
+```json
+{"hooks": {
+  "PreToolUse":  [{"matcher": "run_command", "hooks": [{"type": "command",
+                   "command": "grep -q 'rm -rf' && { echo 'no rm -rf, please' >&2; exit 2; } || exit 0"}]}],
+  "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "cat >> ~/.loopwright/tool-log.jsonl"}]}],
+  "Stop":        [{"hooks": [{"type": "command", "command": "~/check-the-answer.sh"}]}]
+}}
+```
+
+A hook gets what is happening as JSON on stdin and answers with its exit code: 0 carries on (for
+`UserPromptSubmit`, what it prints joins the prompt as context), 2 stops that step with stderr as the reason (a
+refused call, feedback added to a tool's result, a message stopped, or one more round of the loop for `Stop`, once
+per turn), anything else is recorded and ignored. JSON on stdout can say `{"decision": "block"}` or, before a tool,
+`permissionDecision` allow, deny or ask. A hook's allow never lifts a refusal the gate made for safety.
+`loopwright hooks` lists them, `hooks example` prints the one above, and `hooks test PreToolUse --input '{...}'`
+runs them without a turn.
 
 ## The shell tool
 

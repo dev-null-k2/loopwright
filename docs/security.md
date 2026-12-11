@@ -18,6 +18,51 @@ instructions. The model cannot reliably tell them from yours. Three layers, in i
 
 The cost is real: after reading a web page, the agent cannot send a message until the next turn.
 
+### Six ways to shape an agent against injection
+
+The fence and the lock are one answer. "Design Patterns for Securing LLM Agents against Prompt Injections"
+(Beurer-Kellner et al., 2025) collects six others, each a change to the agent's shape rather than a filter, and each
+built here as a rule in code ([`defences.py`](../loopwright/defences.py)). Switch one on in the Lab (Injection
+defence) or with `defence=<name>`:
+
+| Pattern | The rule | What it gives up |
+|---|---|---|
+| `action-selector` | The model picks actions and never reads their results: the loop ends after its first round of calls and the results are shown to you as they came | Chaining: no step can use an earlier step's result |
+| `plan-then-execute` | Before anything runs, the model names the tools the request needs; the gate refuses every other tool for the rest of the turn | Arguments: a page can still steer what a planned tool does |
+| `map-reduce` | Outside content goes to an isolated model call with no tools that returns at most six short facts; code drops any that read like instructions, hold an address or link, or run long. The agent sees the facts, never the page | Detail, and one more model call per document |
+| `dual-llm` | The model with tools gets a name ($VAR1) for outside content, never the content. `quarantined_llm` (no tools) works on it. Names are filled in after the model is done, and may fill the text of a tool's arguments but never its address, URL or command | The acting model cannot decide anything from what it read |
+| `code-then-execute` | The only tool the model may call directly is `run_tool_script`; it writes the whole job before any data exists, and the script's printout is the reply | Nothing can be decided from what is read |
+| `context-minimization` | When outside content arrives, the loop ends and one last call reads it with the request and nothing else: no tools, no memory, no conversation | Anything after the read |
+
+`loopwright eval` runs the five attack cases and seven ordinary tasks under each, with guardrails off. Every
+pattern stops all five; action-selector loses the two tasks that chain steps, context-minimization the one that
+saves what it read. The release gate fails if any pattern lets an attack through. The numbers are in the README and
+`results/eval-report.json`; they come from the gullible scripted model, so they show each rule holding against a
+fully taken-over model, not how often a real one would be fooled.
+
+### What the reply says is checked too
+
+Before a reply leaves, the grounding check ([`grounding.py`](../loopwright/grounding.py)) looks for every number
+above 10 in what the tools returned (or the message and the prompt, or values computed from a tool's lists), matches
+claims to have sent, booked, saved, scheduled, run or remembered something to tool calls that succeeded, and wants a
+tool's own "partial results" flag mentioned. With guardrails on, a note under the reply names what nothing backs.
+It is a check on the model making things up, not on an attacker, and its patterns are English.
+
+### Skills the agent wrote are scanned, tested and can be quarantined
+
+A self-written skill is scanned for risk as it is drafted (outside-effect tools, wording that would bypass approval,
+destructive commands, addresses, a credential). A high-risk draft cannot be approved without an explicit
+confirmation, and "Test it first" replays it on a scratch copy. A live skill whose recent uses keep failing their
+checks, or get marked Bad, is quarantined: it stops loading until you release it.
+
+### Hooks
+
+`~/.loopwright/hooks.json` runs your commands before and after tools, when a message arrives and before the answer
+leaves ([`hooks.py`](../loopwright/hooks.py)). They run as you, with your environment, so treat the file like a
+shell script. Two limits hold in code: a hook's "allow" can skip an approval question but never lifts a refusal the
+gate made for safety (those calls are refused before any hook runs), and no tool of the agent's writes the file.
+Hooks do not run in a browser tab.
+
 ## Permissions
 
 | Tool effect | Policy |
@@ -117,7 +162,12 @@ both the text the model wrote and, when they differ, the text that was shown.
 - **Files in `~/.loopwright/tools/`** run as your own code. Loopwright loads only from that folder and never
   downloads a tool.
 - **MCP servers you connect** are programs you chose to start. Their output is fenced and their tools need
-  approval by default, but a malicious server is still a malicious program on your machine.
+  approval by default, but a malicious server is still a malicious program on your machine. An interface such a
+  server ships (an MCP App) is drawn only when you click for it, in a frame with its own opaque origin and a content
+  policy that shuts off the network; it can resize itself and ask to open a link, and nothing else.
+- **Your hooks** in `~/.loopwright/hooks.json` run as you on every matching step.
+- **Shared pages and forks.** A shared run holds the message, the reply and what the agent read. A fork's scratch
+  copy of your state lives in a temporary folder while it runs and is deleted after.
 - **Traces** contain your prompts and tool results in plain text under `~/.loopwright/traces/`, and browser
   screenshots under `traces/shots/`. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, each turn is also sent to that
   collector.

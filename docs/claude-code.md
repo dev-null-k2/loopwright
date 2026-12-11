@@ -70,7 +70,19 @@ automatically.
 
 Turns started over MCP use the scripted model by default, because the caller is already an LLM; set
 `LOOPWRIGHT_PROVIDER` to change that. Tools with outside effects are denied on this channel: there is no human on
-it to approve them.
+it to approve them. A client that handles the MCP tasks extension is the exception: to it, `loopwright_ask` is a
+task to poll, and an action that needs approval becomes a question it can answer (`input_required`).
+
+`loopwright_ask` and `loopwright_trace` also name an interface, `ui://loopwright/run` (an MCP App): a host that
+draws apps shows the run on the architecture, step by step, from the result's `structuredContent`.
+
+## Claude Code's hooks and sessions, in Loopwright
+
+Hooks you wrote for Claude Code run in Loopwright: `~/.loopwright/hooks.json` takes the same `UserPromptSubmit`,
+`PreToolUse`, `PostToolUse` and `Stop` entries, the same JSON on stdin and the same exit codes
+([tools.md](tools.md#hooks)). And a Claude Code session can be replayed on Loopwright's board:
+`loopwright runs found` lists the ones under `~/.claude/projects`, `loopwright runs import <file>` brings one in
+([replay.md](replay.md#runs-from-other-agents)).
 
 The server is hand-written JSON-RPC ([`mcp_server.py`](../loopwright/mcp_server.py)), there to be read: one
 function that is the protocol, and two small transports around it, stdio and Streamable HTTP. It answers the

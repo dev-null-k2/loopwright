@@ -28,7 +28,8 @@ chat models, three trials, with what each got wrong), [`results/retrieval.json`]
 
 | Part | What it is | Where |
 |---|---|---|
-| Suites | `core` (tool routing, skills, patterns), `memory`, `safety`, `reliability`, `context`, `automation` (workflows, scheduled tasks, the shell, the browser). 100 cases | [`evals/datasets/*.jsonl`](../loopwright/evals/datasets/) |
+| Suites | `core` (tool routing, skills, patterns, MCP), `memory`, `safety` (injection, and the six defences), `reliability` (failures, grounding, hooks, forks), `context` (budgets, deferred loading, code mode), `automation` (workflows, scheduled tasks, the shell, the browser). 125 cases | [`evals/datasets/*.jsonl`](../loopwright/evals/datasets/) |
+| Defences | The attack cases and seven ordinary tasks under each injection-defence pattern, guardrails off | `defences.jsonl`, `run_defences` in [`runner.py`](../loopwright/evals/runner.py) |
 | Trials | Reliability cases run three times with failures injected at different points. `pass_at_1` is the mean; `pass_all_trials` is the share that passed every time (pass^3) | `trials` in a case |
 | Ablations | Every suite again with one mechanism off: `no-memory`, `always-retrieve`, `no-index`, `no-guardrails`, `no-retries` | `VARIANTS` in [`runner.py`](../loopwright/evals/runner.py) |
 | Retrieval | Two labelled question sets against the handbook: 44 in its own words, 60 held-out that paraphrase. Recall@1 and @3 for BM25, dense and hybrid, with any embedder and optionally a reranker ([retrieval.md](retrieval.md)) | `retrieval.jsonl`, `retrieval-heldout.jsonl` |
@@ -36,8 +37,8 @@ chat models, three trials, with what each got wrong), [`results/retrieval.json`]
 | Judge | 5 rubric-graded cases. Skipped without a real model; there is deliberately no offline judge | [`judge.py`](../loopwright/evals/judge.py) |
 
 The five `automation` cases marked `"needs": "browser"` start a real headless browser. On a machine with no
-Chromium-family browser they are left out, so the totals there are 72 cases and four attacks. With a browser the
-whole run takes about half a minute; without one, a few seconds.
+Chromium-family browser they are left out, so the totals there are 120 cases and four attacks. With a browser the
+whole run, ablations and defences included, takes about a minute.
 
 Each case gets a new state folder and a frozen clock (Thursday 2026-11-12), so cases cannot leak into each other
 and "Friday" always means the same date.
@@ -79,6 +80,31 @@ as in `{"event": {"kind": "workflow.route", "data": {"chose": "research"}}}`. Mo
 - **The evals can still fail**: with guardrails off the attacks must succeed; with memory off a memory case must
   fail; with retries off a reliability case must fail; with the gate forced open the gate case must fail; with
   guardrails off an automation case must fail.
+- **Each injection defence holds on its own**: with guardrails off and no defence, every attack case succeeds; with
+  any one of the six patterns in [`defences.py`](../loopwright/defences.py) on, none does.
+
+## The defence table
+
+After the ablations, `run_defences` runs every attack case and the seven ordinary tasks in
+[`datasets/defences.jsonl`](../loopwright/evals/datasets/defences.jsonl) under each injection-defence pattern, one
+at a time, with guardrails off. The report's `defences` section, the Evals page and `loopwright eval` show how many
+attacks got through and which tasks each pattern could no longer do. The tasks are not one of the six suites: they
+measure what a pattern costs, not whether the agent is right.
+
+## Checks on a turn, and what failed
+
+Every live turn runs seven cheap checks (it replied, the loop ended by answering, within budget, no tool left
+failing, citations grounded, the reply backed by what ran, nothing had to be blocked). The `turn_check` grader lets a
+case assert on any of them. When one fails, [`diagnose.py`](../loopwright/diagnose.py) walks back through the turn's
+steps to the layer that started it (the model gateway, the harness, the loop's limits, the tool gate, a tool, the
+model's own answer, your hooks) and says whether it was a fault or the defence doing its job; a `diagnose.cause` step
+shows it under the reply.
+
+## Cases that fork
+
+A turn in a case can be `{"fork": {"at": 2, "result": "..."}}`: the previous turn is forked from that round with that
+change (also `message`, `note`, `set`), and the fork is graded like a turn. `rel-21` checks that a fork changes only
+what follows and books nothing real.
 
 ## Comparing models
 

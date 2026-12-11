@@ -256,3 +256,29 @@ def test_the_retrieval_eval_scores_any_embedder_on_both_question_sets(models, ca
     assert "hash" in out and "ollama:nomic-embed-text" in out and "held-out" in out
     saved = json.loads((tmp_path / "retrieval.json").read_text())
     assert [r["embedder"] for r in saved["rows"]] == ["hash", "ollama:nomic-embed-text"]
+
+
+def test_workers_searching_a_fresh_index_at_once_embed_each_document_once():
+    """Parallel workers share the handbook's index, and its vectors are made on first use. Two searches at that moment
+    used to both add the missing vectors, so the index held more vectors than documents and a later search crashed."""
+    import threading
+    import time
+
+    from loopwright.memory import embedders
+    from loopwright.memory.retrieval import Index
+
+    class Slow(embedders.FunctionEmbedder):
+        def documents(self, texts):
+            time.sleep(0.05)                            # long enough for every thread to arrive before the first finishes
+            return super().documents(texts)
+
+    index = Index(Slow(embedders.HASH.query))
+    for i in range(20):
+        index.add(f"d{i}", f"document number {i} about agents and harnesses")
+    threads = [threading.Thread(target=index.search, args=("agents harness",)) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(index._vectors) == len(index.docs) == 20
+    assert index.search("document number 7")

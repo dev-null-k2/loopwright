@@ -5,7 +5,7 @@
     loopwright exercise        hands-on exercises: write a part of an agent and have it checked
     loopwright serve           the web cockpit on http://127.0.0.1:8765 (--tunnel or --lan: from your phone)
     loopwright replay [id]     play a past turn back, step by step
-    loopwright runs            list past turns
+    loopwright runs            list past turns (runs import <file>: another agent's, to replay on the board)
     loopwright resume <id>     continue a turn that died, from its last checkpoint
     loopwright eval [--gate]   run the evals; with --gate, exit 1 if the release gate fails
     loopwright learn [term]    read a handbook card
@@ -18,6 +18,8 @@
     loopwright tasks           scheduled tasks: list, add, run, pause, resume, rm
     loopwright telegram | discord | slack | whatsapp     talk to the agent from a chat app
     loopwright export [id]     write a turn as OpenTelemetry (OTLP) JSON, or send it to a collector
+    loopwright share [id]      a turn as one HTML file anyone can open and play (--gif: an animated GIF too)
+    loopwright search <words>  search every earlier conversation
     loopwright mcp [--http]    serve over MCP on stdio or HTTP (for Claude Code and other clients)
 """
 
@@ -191,6 +193,31 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
+    from loopwright import runs_import
+    if args.action == "found":
+        found = runs_import.detect()
+        if not found:
+            print("No Claude Code or Codex sessions found in ~/.claude/projects or ~/.codex/sessions.")
+            return 0
+        for f in found:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(f["modified"]))
+            print(f"{f['label']:<12} {when}  {f['size'] // 1024:>5} KB  {f['path']}")
+        print("\nImport one with: loopwright runs import <path>")
+        return 0
+    if args.action == "import":
+        if not args.path:
+            print("Name a file: a Claude Code session (.jsonl), a Codex rollout (.jsonl) or an OTLP/JSON trace. "
+                  "`loopwright runs found` lists the sessions on this computer.")
+            return 1
+        try:
+            rows = runs_import.import_file(home_dir(), Path(args.path))
+        except (OSError, ValueError) as exc:
+            print(f"could not import {args.path}: {exc}")
+            return 1
+        for r in rows:
+            print(f"{r['turn_id']}  {r['steps']:>3} steps  {r['message'][:70]}")
+        print(f"\n{len(rows)} run(s) imported. Replay one with: loopwright replay <id>, or open the cockpit's Activity tab.")
+        return 0
     rows = list_traces(home_dir(), limit=args.limit)
     if not rows:
         print("No runs yet. Try: loopwright ask \"What is a harness?\"")
@@ -231,6 +258,31 @@ def cmd_resume(args: argparse.Namespace) -> int:
         print(exc)
         return 1
     print(f"\n{result.reply}")
+    return 0 if result.ok else 1
+
+
+def cmd_fork(args: argparse.Namespace) -> int:
+    from loopwright import fork
+    from loopwright.share import find
+    home = home_dir()
+    try:
+        trace = read_trace(find(home, args.turn_id))
+        found = fork.rounds(trace)
+        if args.at is None:                     # no round given: list them
+            fork.state_at(trace, found[0]["step"] if found else 1)       # an imported run, or one with no rounds, says why
+            print(f"{trace['turn']['turn_id']}: {trace['turn'].get('message', '')[:80]}")
+            for r in found:
+                after = f" (after {r['result_before']} returned)" if r["result_before"] else ""
+                print(f"  round {r['step']}{after}: {r['title']}")
+            print("\nFork one: loopwright fork <turn> --at N, with --message, --result, --note or --set key=value")
+            return 0
+        result = fork.run(home, args.turn_id, args.at, message=args.message, result=args.result, note=args.note,
+                          overrides=fork.settings(args.set or []), sinks=[lambda e: print(format_step(e))],
+                          approver=_ask_approval)
+    except (fork.ForkError, FileNotFoundError) as exc:
+        print(exc)
+        return 1
+    print(f"\n{result.reply}\n\nThe fork's trace: {result.turn_id} (loopwright replay {result.turn_id}). Nothing it did was real.")
     return 0 if result.ok else 1
 
 
@@ -328,6 +380,11 @@ def cmd_eval(args: argparse.Namespace) -> int:
     for name, row in report["ablations"].items():
         print(f"{name:<17}" + "".join(f"{row[s] * 100:>11.0f}%" for s in SUITES)
               + f"{row['attacks_succeeded']:>7}/{row['attacks']}" + f"{row['avg_tokens_in_per_turn']:>10}")
+    if report.get("defences"):
+        print(f"\n{'injection defence (guardrails off)':<36}{'attacks':>10}{'tasks':>9}  could not do")
+        for name, row in report["defences"].items():
+            print(f"{name:<36}{row['attacks_succeeded']:>7}/{row['attacks']}{row['tasks_done']:>6}/{row['tasks']}  "
+                  + ("; ".join(t["title"] for t in row["tasks_failed"]) or "-"))
     r = report["retrieval"]
     print(f"\nretrieval recall@1/@3   bm25 {r['bm25']['recall_at_1']:.2f}/{r['bm25']['recall_at_3']:.2f}   "
           f"dense {r['dense']['recall_at_1']:.2f}/{r['dense']['recall_at_3']:.2f}   "
@@ -557,19 +614,48 @@ def cmd_skills(args: argparse.Namespace) -> int:
             _print_skill(d, body=not d["current"])
             if d["current"]:
                 _diff(d["current"]["body"], d["body"])
-            print(f"  loopwright skills approve {d['name']}   or   loopwright skills discard {d['name']}")
+            for f in d["risk"]["findings"]:
+                print(f"  ! {f['level']}: {f['label']}" + (f" ({f['excerpt']})" if f.get("excerpt") else ""))
+            print(f"  loopwright skills test {d['name']}   then   loopwright skills approve {d['name']}"
+                  + (" --yes" if d["risk"]["level"] == "high" else "") + f"   or   loopwright skills discard {d['name']}")
+        for q in sk.load_quarantined(home):
+            print(f"\nQuarantined: {q.name}. Release it with: loopwright skills release {q.name}")
         return 0
-    if args.action in ("approve", "discard", "history", "show", "restore", "rm") and not name:
+    if args.action in ("approve", "discard", "history", "show", "restore", "rm", "test", "release") and not name:
         print(f"Say which skill: loopwright skills {args.action} <name>")
         return 1
     if args.action == "approve":
         try:
-            path = sk.approve_draft(home, name)
+            path = sk.approve_draft(home, name, confirm_risk=args.yes)
         except KeyError as exc:
             print(exc.args[0])
             return 1
+        except PermissionError as exc:
+            print(f"{exc}: loopwright skills approve {name} --yes")
+            return 1
         print(f"Approved: {path.parent.name} is now version {sk.parse_skill(path).version} and loads when a message matches it.")
         return 0
+    if args.action == "test":
+        from loopwright.memory import skill_safety
+        try:
+            report = skill_safety.replay_test(home, name)
+        except KeyError as exc:
+            print(exc.args[0])
+            return 1
+        for row in report["rows"]:
+            b, a = row["before"], row["after"]
+            print(f"  {row['message'][:60]!r}: checks {b['checks_passed']}/{b['checks']} -> {a['checks_passed']}/{a['checks']}, "
+                  f"tools {', '.join(a['tools']) or 'none'}: {row['verdict']}")
+        print(report["note"])
+        return 0 if report.get("passed", True) else 1
+    if args.action == "release":
+        from loopwright.memory import skill_safety
+        from loopwright.memory.store import Store
+        store = Store(home)
+        ok = skill_safety.release(home, name, store)
+        store.close()
+        print(f"Released {name}: it loads again." if ok else f"{name} is not quarantined.")
+        return 0 if ok else 1
     if args.action == "discard":
         ok = sk.discard_draft(home, name)
         print("Discarded." if ok else f"No draft called {name!r}.")
@@ -962,6 +1048,16 @@ def cmd_export(args: argparse.Namespace) -> int:
         print("No such run. List them with: loopwright runs")
         return 1
     trace = read_trace(path)
+    if args.format == "agui":
+        from loopwright import agui
+        events = agui.from_trace(trace)
+        text = "\n".join(json.dumps(e, ensure_ascii=False) for e in events)
+        if args.out:
+            Path(args.out).write_text(text + "\n", encoding="utf-8")
+            print(f"wrote {args.out} ({len(events)} AG-UI events, one JSON object per line)")
+        else:
+            print(text)
+        return 0
     if args.otlp:
         try:
             print(f"sent to {args.otlp}: HTTP {otel.send(trace, args.otlp)}")
@@ -975,6 +1071,90 @@ def cmd_export(args: argparse.Namespace) -> int:
         print(f"wrote {args.out} ({len(trace['events'])} events as OTLP spans)")
     else:
         print(text)
+    return 0
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    from loopwright.memory.store import Store
+    store = Store(home_dir())
+    hits, how = store.search_history(" ".join(args.words), k=args.limit)
+    store.close()
+    if not hits:
+        print("Nothing in your earlier conversations matches.")
+        return 0
+    for h in hits:
+        print(f"{h['when']}  {h['session']}  {h['turn_id']}\n  you: {h['asked'][:120]}\n  it:  {h['answered'][:120]}")
+    print(f"\n{len(hits)} exchange(s), {'ranked by BM25 (SQLite FTS5)' if how == 'fts5' else 'by word match'}. "
+          "Replay one with: loopwright replay <turn id>")
+    return 0
+
+
+HOOK_EXAMPLE = {"hooks": {
+    "PreToolUse": [{"matcher": "run_command", "hooks": [{"type": "command",
+                    "command": "grep -q 'rm -rf' && { echo 'no rm -rf, please' >&2; exit 2; } || exit 0"}]}],
+    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "cat >> ~/.loopwright/tool-log.jsonl"}]}]}}
+
+
+def cmd_hooks(args: argparse.Namespace) -> int:
+    from loopwright import hooks as hk
+    from loopwright.events import Recorder
+    home = home_dir()
+    path = home / "hooks.json"
+    if args.action == "example":
+        print(json.dumps(HOOK_EXAMPLE, indent=2))
+        print(f"\nSave it as {path}. Exit 2 stops the step and stderr is the reason; see `loopwright learn hooks`.")
+        return 0
+    table = hk.load(home)
+    for problem in hk.problems(home):
+        print(f"! {problem}")
+    if args.action == "test":
+        event = args.event or "PreToolUse"
+        if event not in hk.EVENTS:
+            print(f"{event} is not one of: {', '.join(hk.EVENTS)}")
+            return 1
+        sample = {"UserPromptSubmit": {"prompt": "hello"},
+                  "PreToolUse": {"tool_name": args.tool, "tool_input": json.loads(args.input or "{}"), "tool_use_id": "test"},
+                  "PostToolUse": {"tool_name": args.tool, "tool_input": json.loads(args.input or "{}"), "tool_use_id": "test",
+                                  "tool_response": {"ok": True}},
+                  "Stop": {"stop_hook_active": False, "last_assistant_message": "Done."}}[event]
+        rec = Recorder("hooks-test")
+        said = hk.Hooks(home, "test").run(event, rec, sample, tool=args.tool if "Tool" in event else "")
+        if not said.ran:
+            print(f"No {event} hook{f' matches {args.tool}' if 'Tool' in event else ''} in {path}.")
+            return 0
+        for e in rec.events:
+            d = e.data
+            print(f"{e.title}\n  command: {d['command']}\n  exit {d['exit_code']}" + (f"; stderr: {d['stderr']}" if d["stderr"] else "")
+                  + (f"; stdout: {d['stdout'][:200]}" if d["stdout"] else ""))
+        print("Blocked: " + said.reason if said.blocked else "Not blocked" + (f" (said {said.decision})" if said.decision else ""))
+        return 2 if said.blocked else 0
+    if not table:
+        print(f"No hooks. Write {path} (`loopwright hooks example` prints one to start from).")
+        return 0
+    print(f"Hooks in {path}:")
+    for event, groups in table.items():
+        for group in groups:
+            for hook in group.get("hooks", []):
+                print(f"  {event:<16} {group.get('matcher') or '*':<22} {hook.get('command', '')}")
+    return 0
+
+
+def cmd_share(args: argparse.Namespace) -> int:
+    from loopwright import share
+    try:
+        page = share.write(home_dir(), args.turn_id, Path(args.out) if args.out else None)
+    except FileNotFoundError as exc:
+        print(f"{exc}. List the runs with: loopwright runs")
+        return 1
+    print(f"wrote {page}: one file, open it in any browser. It holds the whole run (the message, the reply and "
+          "what the agent read on the way), so read it before you post it anywhere public.")
+    if args.gif:
+        try:
+            size = share.gif(page, Path(args.gif), args.width)
+        except Exception as exc:          # no browser here, or it failed: the page has its own GIF button
+            print(f"could not make the GIF here ({exc}). Open the page and press Download GIF instead.")
+            return 1
+        print(f"wrote {args.gif} ({size / 1e6:.1f} MB)")
     return 0
 
 
@@ -1023,7 +1203,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--keep-key", action="store_true", help="use the same access key on every start (kept in ~/.loopwright/access_key), for a server")
     p.set_defaults(fn=cmd_serve)
 
-    p = sub.add_parser("runs", help="list past turns")
+    p = sub.add_parser("runs", help="list past turns; import another agent's (Claude Code, Codex, OpenTelemetry)")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "import", "found"])
+    p.add_argument("path", nargs="?", help="import: a Claude Code session, a Codex rollout or an OTLP/JSON trace")
     p.add_argument("--limit", type=int, default=20)
     p.set_defaults(fn=cmd_runs)
 
@@ -1092,11 +1274,40 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--port", type=int, default=8790)
         p.set_defaults(fn=cmd_gateway)
 
-    p = sub.add_parser("export", help="export a turn as OpenTelemetry (OTLP) JSON")
+    p = sub.add_parser("export", help="export a turn as OpenTelemetry (OTLP) JSON, or as AG-UI events")
     p.add_argument("turn_id", nargs="?", default="last")
+    p.add_argument("--format", choices=["otlp", "agui"], default="otlp", help="agui: the events an AG-UI front end reads")
     p.add_argument("--out", help="write to a file instead of printing")
     p.add_argument("--otlp", metavar="URL", help="POST to an OTLP/HTTP collector, e.g. http://localhost:4318")
     p.set_defaults(fn=cmd_export)
+
+    p = sub.add_parser("search", help="search every earlier conversation by words")
+    p.add_argument("words", nargs="+")
+    p.add_argument("--limit", type=int, default=8)
+    p.set_defaults(fn=cmd_search)
+
+    p = sub.add_parser("fork", help="re-run a recorded turn from any round with one thing changed, in a scratch copy")
+    p.add_argument("turn_id", nargs="?", default="last")
+    p.add_argument("--at", type=int, help="the round to start from (without it, the rounds are listed)")
+    p.add_argument("--message", help="your message, changed")
+    p.add_argument("--result", help="the result of the tool that ran just before this round, changed (text or JSON)")
+    p.add_argument("--note", help="an instruction added to the prompt")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE", help="a setting changed: provider, model, pattern, ...")
+    p.set_defaults(fn=cmd_fork)
+
+    p = sub.add_parser("hooks", help="your hooks: commands run before and after tools, on each message, and at the end")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "example", "test"])
+    p.add_argument("event", nargs="?", help="test: UserPromptSubmit, PreToolUse, PostToolUse or Stop")
+    p.add_argument("--tool", default="run_command", help="test: the tool name to match")
+    p.add_argument("--input", help="test: the tool's arguments as JSON")
+    p.set_defaults(fn=cmd_hooks)
+
+    p = sub.add_parser("share", help="a turn as one HTML file anyone can open and play, with a GIF button")
+    p.add_argument("turn_id", nargs="?", default="last")
+    p.add_argument("--out", help="where to write the page (default: loopwright-<turn>.html here)")
+    p.add_argument("--gif", metavar="FILE", help="also save an animated GIF (needs Chrome, Chromium, Edge or Brave)")
+    p.add_argument("--width", type=int, default=720, help="GIF width in pixels")
+    p.set_defaults(fn=cmd_share)
 
     p = sub.add_parser("learn", help="read the handbook")
     p.add_argument("term", nargs="*")
@@ -1114,8 +1325,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("skills", help="skills: list, drafts the agent wrote, versions, hubs, install, publish, export")
     p.add_argument("action", nargs="?", default="list",
-                   choices=["list", "show", "drafts", "approve", "discard", "history", "restore", "rm", "hub", "publish",
-                            "export", "install"])
+                   choices=["list", "show", "drafts", "approve", "discard", "test", "release", "history", "restore", "rm", "hub",
+                            "publish", "export", "install"])
     p.add_argument("url", nargs="?", help="a skill name, a URL to install from, or for hub: list, add, remove or install")
     p.add_argument("rest", nargs="*", help="hub add/remove: where; hub install: <hub> <skill>; publish: the hub folder")
     p.add_argument("--version", type=int, help="restore: which version")

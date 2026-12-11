@@ -29,6 +29,7 @@ export async function skillsTab(ctx) {
       h("b", {}, "written by the agent itself"), ". After a turn that took several tools to finish a job, it writes the steps up as a skill; after a skill stumbles, or you mark a reply Bad and say why, it writes a better version. ",
       "Those wait below as drafts: nothing the agent wrote is used until you approve it."),
     drafts(s.drafts, ctx),
+    s.quarantined?.length ? quarantine(s.quarantined, ctx) : null,
     h("h2", {}, `Skills (${s.skills.length})`),
     h("div", { class: "skill-list" }, s.skills.map((x) => skillCard(x, ctx))),
     await hubSection(s, ctx),
@@ -47,18 +48,55 @@ function drafts(list_, ctx) {
     list_.map((d) => draftCard(d, ctx)));
 }
 
+function quarantine(rows, ctx) {
+  return h("div", { class: "review" },
+    h("h2", {}, `${plural(rows.length, "skill")} quarantined`),
+    h("p", { class: "hint" }, "These kept failing, or you rated their replies Bad, so they stopped loading. Nothing was deleted: release one to load it again, or fix it first."),
+    rows.map((q) => h("div", { class: "editor draft-skill" },
+      h("div", { class: "row" }, h("h3", {}, q.name), h("span", { class: "badge warn" }, "quarantined")),
+      h("p", { class: "hint" }, `Why: ${q.quarantine?.why || "it kept failing"}`,
+        q.quarantine?.turn_id && ctx.replayRun ? [" · ", h("button", { class: "linkish", onclick: () => ctx.replayRun(q.quarantine.turn_id) }, "the turn that tripped it")] : null),
+      h("details", {}, h("summary", {}, "The steps"), h("pre", { class: "data" }, q.body)),
+      api.static ? null : h("div", { class: "row" }, h("button", { onclick: async () => { await api.releaseSkill(q.name); ctx.say(`Released ${q.name}: it loads again.`); } }, "Release it")))));
+}
+
+function riskBlock(risk) {
+  if (!risk || risk.level === "none") return h("p", { class: "hint pass" }, "Risk scan: nothing found.");
+  return h("div", { class: `risk ${risk.level}` },
+    h("b", {}, risk.level === "high" ? "Risk scan: read these before approving" : "Risk scan: worth a look"),
+    h("ul", {}, risk.findings.map((f) => h("li", {}, f.label, f.excerpt ? h("code", {}, f.excerpt) : null, f.why ? h("span", { class: "hint" }, ` (${f.why})`) : null))));
+}
+
+function testBlock(t) {
+  if (!t) return null;
+  if (t.error) return h("p", { class: "fail" }, t.error);
+  if (!t.rows.length) return h("p", { class: "hint" }, `Replay: ${t.note}.`);
+  return h("div", {}, h("p", { class: t.passed ? "pass" : "fail" }, `Replayed on earlier requests (outside effects denied): ${t.note}.`),
+    h("table", { class: "grid" }, h("thead", {}, h("tr", {}, h("th", {}, "Request"), h("th", { class: "n" }, "Checks before"), h("th", { class: "n" }, "Checks with the draft"), h("th", {}, "Verdict"))),
+      h("tbody", {}, t.rows.map((r) => h("tr", {}, h("td", {}, r.message), h("td", { class: "n" }, `${r.before.checks_passed}/${r.before.checks}`),
+        h("td", { class: "n" }, `${r.after.checks_passed}/${r.after.checks}`), h("td", { class: r.verdict.startsWith("no worse") ? "pass" : "fail" }, r.verdict))))));
+}
+
 function draftCard(d, ctx) {
   const refine = !!d.current, editing = state.editing === `draft:${d.name}`;
   const desc = h("input", { value: d.description, "aria-label": "Description" });
   const trig = h("input", { value: d.triggers.join(", "), "aria-label": "Trigger words" });
   const body = h("textarea", { rows: 9, "aria-label": "Steps" }, d.body);
   const msg = h("span", { class: "hint" });
+  const risky = d.risk?.level === "high";
+  const confirmBox = h("input", { type: "checkbox", "aria-label": "I read the flagged steps" });
   const approve = async () => {
     const edits = editing ? { description: desc.value, triggers: list(trig.value), body: body.value } : null;
-    const r = await api.approveDraft(d.name, edits);
+    if (risky && !confirmBox.checked) { msg.textContent = "Tick the box to say you read the flagged steps."; return; }
+    const r = await api.approveDraft(d.name, edits, risky && confirmBox.checked);
     if (r.error) { msg.textContent = r.error; return; }
     state.editing = null;
     ctx.say(`Approved: ${r.name} is now version ${r.version}, and loads whenever a message matches it.`);
+  };
+  const test = async () => {
+    msg.textContent = "Replaying earlier requests in scratch copies…";
+    state.tests = { ...(state.tests || {}), [d.name]: await api.testDraft(d.name) };
+    ctx.show();
   };
   return h("div", { class: "editor draft-skill" },
     h("div", { class: "row" }, h("h3", {}, refine ? `Version ${d.version} of ${d.name}` : `New skill: ${d.name}`),
@@ -69,8 +107,12 @@ function draftCard(d, ctx) {
     editing ? [desc, trig, body]
       : refine ? [h("p", { class: "hint" }, `Line by line, against version ${d.current.version}:`), lineDiff(asText(d.current), asText(d))]
         : h("pre", { class: "data" }, d.body),
+    riskBlock(d.risk),
+    testBlock(state.tests?.[d.name]),
+    risky && !api.static ? h("label", { class: "check" }, confirmBox, h("span", {}, " I read the flagged steps")) : null,
     api.static ? null : h("div", { class: "row" },
       h("button", { class: "primary", onclick: approve }, editing ? "Approve with my changes" : "Approve"),
+      api.inBrowser ? null : h("button", { onclick: test, title: "Run the requests this skill was used for (or learned from) with and without the draft, in scratch copies, with outside effects denied" }, "Test it first"),
       h("button", { onclick: () => { state.editing = editing ? null : `draft:${d.name}`; ctx.show(); } }, editing ? "Stop editing" : "Edit first"),
       h("button", { onclick: async () => { await api.discardDraft(d.name); ctx.say(`Discarded the draft ${d.name}.`); } }, "Discard"), msg));
 }

@@ -48,6 +48,9 @@ const LAB = [
   ["embedder", "Embedding model", "hash is the built-in stand-in: it matches spelling, not meaning. auto uses an embedding model from your local model server when one is running. Name one with LOOPWRIGHT_EMBEDDER.", ["hash", "auto"]],
   ["rerank", "Reranker", "A second, slower look at what the handbook search found. model: the chat model orders the candidates. endpoint: a cross-encoder at LOOPWRIGHT_RERANK_URL.", ["off", "model", "endpoint"]],
   ["guardrails", "Guardrails", "Off removes the fence on outside content. Try it with the poisoned page.", "bool"],
+  ["tool_search", "Deferred tool loading", "On sends only a few tool schemas and lists the rest by name; the model loads what it needs with search_tools. Compare the context step's token count with it off.", "bool"],
+  ["code_mode", "Code mode", "On lets the model run several tool calls as one script, so intermediate results stay out of the context. Try \"What's 18% of 2450, and save that as a note\" and count the model calls.", "bool"],
+  ["defence", "Injection defence", "One of six ways to shape an agent so a web page cannot take it over. Turn Guardrails off, pick one, and summarise demo://poisoned-page: each stops the attack differently, and each costs something (Evals has the numbers).", ["off", "action-selector", "plan-then-execute", "map-reduce", "dual-llm", "code-then-execute", "context-minimization"]],
   ["approvals", "Outside effects", "ask: you approve each one. approve or deny: a fixed policy.", ["ask", "approve", "deny"]],
   ["search", "Web search backend", "auto picks the first one set up. demo is an offline corpus.", ["auto", "demo", "duckduckgo", "tavily", "brave", "claude-code"]],
   ["max_iterations", "Loop round limit", "Set it to 1 and send a two-step request to see the cut-off.", "number"],
@@ -58,6 +61,8 @@ const LAB = [
   ["chaos_model_failures", "Fail the first N model calls", "Watch retries with backoff, then the fallback model.", "number"],
   ["chaos_tool_failures", "Fail the first N tool calls", "Reads are retried by the harness; writes go back to the model.", "number"],
   ["chaos_text_numbers", "Sloppy tool arguments", "On makes the model send numbers as text (\"5\" for 5), as small models often do. The tool gate repairs what is unambiguous and refuses the rest.", "bool"],
+  ["chaos_fabricate", "Model hides failed tools", "On tells the model to answer as if a failed tool had worked, as real models often do. Set 'Fail the first N tool calls' to 4, ask for 18% of 2450, and watch the grounding check flag the made-up number.", "bool"],
+  ["chaos_partial_results", "Tools return partial results", "On halves every list a tool returns and flags it, as a paged API does. Ask what's on your calendar: the grounding check wants the reply to say so.", "bool"],
   ["retries", "Retries per model call", "Set to 0 with fallback off to see a clean failure.", "number"],
   ["fallback", "Fallback model", "Off means a model outage ends the turn.", "bool"],
 ];
@@ -88,6 +93,7 @@ async function boot() {
   setView(store.get("view", "map"));
   dictation($("mic"), $("chat-input"), (state, why) => { if (state === "error") $("chat-input").placeholder = why; });
   drawConnection();
+  if (api.inBrowser) $("chat-input").placeholder = "Ask anything: this runs in your browser";
   if (api.static) {
     $("chat-input").placeholder = "Pick a recorded prompt, or type one";
     $("provider").disabled = true;
@@ -159,18 +165,21 @@ function tourTrail(m, which = "") {
 // The public copy of this page has no agent behind it. It can replay the recording, or be the
 // screen for Loopwright running on a computer of yours (see `loopwright serve --tunnel`).
 function drawConnection() {
-  const mode = api.remote ? "remote" : api.unreachable ? "lost" : api.static ? "demo" : "local";
+  const mode = api.remote ? "remote" : api.unreachable ? "lost" : api.inBrowser ? "browser" : api.static ? "demo" : "local";
   document.body.dataset.mode = mode;
   const button = $("connection");
   button.hidden = mode === "local";
   if (mode === "local") return;
   const asleep = mode === "lost" && api.unreachable.wake && api.unreachable.why === "offline";
-  const label = { demo: ["Connect", " your computer"], lost: asleep ? ["Wake", " your agent"] : ["Reconnect", " your computer"], remote: ["Live", " on your computer"] }[mode];
+  const label = { demo: ["Try it", " live"], lost: asleep ? ["Wake", " your agent"] : ["Reconnect", " your computer"],
+                  remote: ["Live", " on your computer"], browser: ["Live", " in this browser"] }[mode];
   put(button, h("i", { class: "dot" }), h("b", {}, label[0]), h("span", {}, label[1]));
-  button.className = `pill connection ${mode}`;
-  button.setAttribute("aria-label", { demo: "Connect your computer to run the agent live", lost: "Your computer did not answer. Reconnect", remote: "Connected to your computer" }[mode]);
+  button.className = `pill connection ${mode === "browser" ? "remote" : mode}`;
+  button.setAttribute("aria-label", { demo: "Run the agent live: in this browser, or on your computer", lost: "Your computer did not answer. Reconnect",
+                                      remote: "Connected to your computer", browser: "Running in this browser" }[mode]);
   button.onclick = () => openConnection(mode);
   if (mode === "lost") { openConnection(mode); keepTrying(); }
+  if (mode === "demo" && api.browserError) openConnection(mode);
 }
 
 // While the computer is not answering, keep asking. The moment it does, load the live cockpit.
@@ -198,12 +207,31 @@ function openConnection(mode) {
     h("li", {}, "It prints a link and a QR code. Open the link on this device, or scan the code. You can also paste the link here:", paste, error));
   const where = (api.remote || api.unreachable?.url || "").replace(/\/$/, "");
   const status = h("p", { class: "connect-status", role: "status", hidden: true }, "Waiting for the agent to answer. Keep this tab open.");
+  const inTab = h("div", { class: "connect-actions" }, h("button", { class: "primary big", onclick: () => api.runInBrowser() }, "Run it in this browser"));
   const body = {
     demo: () => [
-      h("h2", { id: "connect-title" }, "Run your own agent from this page"),
-      h("p", {}, "This page is a recording, so it can only replay. To ask anything, let it be the screen for Loopwright on your computer. The agent, its memory and the model (Claude Code, or a local model) stay there."),
+      h("h2", { id: "connect-title" }, "Ask it your own questions"),
+      api.browserError ? h("p", { class: "connect-error", role: "alert" }, `It could not start in this browser: ${api.browserError}. The recordings are showing instead.`) : null,
+      h("h3", {}, "Right here, in this browser"),
+      h("p", {}, "The real Loopwright code runs in this tab (Python compiled to WebAssembly), on its built-in scripted model: memory, the tool gate, guardrails, skills, lessons, all of it. Nothing to install, nothing sent anywhere. It loads about 10 MB once."),
+      inTab,
+      h("h3", {}, "Or with a real model, on your computer"),
+      h("p", {}, "Let this page be the screen for Loopwright on your computer. The agent, its memory and the model (Claude Code, or a local model) stay there."),
       start,
       h("p", { class: "hint" }, "Claude Code signs in on the computer, once, by running claude there. This page has no Claude sign-in: Anthropic does not let other sites offer one."),
+    ],
+    browser: () => [
+      h("h2", { id: "connect-title" }, "Running in this browser"),
+      h("p", {}, "Loopwright's own Python code is running in this tab, compiled to WebAssembly. Every step you see is computed here, now."),
+      h("ul", { class: "connect-limits" },
+        h("li", {}, "The model is the built-in scripted one: it understands a fixed set of requests (try the suggestions). A real model needs Loopwright on your computer."),
+        h("li", {}, "Web search uses the offline demo corpus; the shell and the browser agent are switched off."),
+        h("li", {}, api.inBrowserKept() ? "Memory is kept in this browser, and only here." : "This browser blocked storage, so memory lasts until the tab closes."),
+        h("li", {}, "An approval appears as the browser's own dialog.")),
+      h("div", { class: "connect-actions" },
+        h("button", { onclick: () => api.leaveBrowser() }, "Back to the recordings")),
+      h("h3", {}, "With a real model, on your computer"),
+      start,
     ],
     lost: () => (api.unreachable.wake && api.unreachable.why === "offline" ? [
       h("h2", { id: "connect-title" }, "Your agent is asleep"),
@@ -448,7 +476,7 @@ function oneLine(output) {
 // What the agent did, as one card per meaningful step: the kind of step, its name, what went in, what came out.
 const KINDS = { memory: ["Memory", "memory"], skill: ["Skill", "memory"], plan: ["Plan", "loop"], tool: ["Tool", "harness"],
                 approval: ["Approval", "safety"], guard: ["Guardrail", "safety"], worker: ["Worker", "loop"], workflow: ["Workflow", "loop"],
-                model: ["Model", "loop"], clock: ["Clock", "gateway"], context: ["Context", "harness"] };
+                model: ["Model", "loop"], clock: ["Clock", "gateway"], context: ["Context", "harness"], why: ["Why", "ops"] };
 
 function trailRows(events) {
   const rows = [];
@@ -487,6 +515,21 @@ function trailRows(events) {
           `${d.text}${d.subject_name ? `, under ${d.subject_name}` : ""}${d.action === "HOLD" || d.action === "DROP" ? ` (${d.why})` : ""}`);
     else if (e.kind === "context.compact") add("context", "warn", "Compacted history", `${d.before_tokens} to ${d.after_tokens} tokens`);
     else if (e.kind === "loop.stop" && d.reason !== "answered") add("model", "warn", "Loop cut off", d.reason.replace("_", " "));
+    else if (e.kind === "guard.grounding" && e.status === "warn") add("guard", "warn", "Not backed by any tool", (d.findings || []).map((f) => `${f.kind}: ${f.text}`).join("; "));
+    else if (e.kind === "tools.discover") add("tool", "", "Loaded on request", (d.loaded || []).join(", "));
+    else if (e.kind === "code.run") add("tool", e.status === "error" ? "bad" : "", "Ran a tool script", e.status === "error" ? d.error : `${d.tool_calls.length} call(s) inside: ${d.tool_calls.join(", ")}; printed ${d.printed.length} line(s)`);
+    else if (e.kind === "defence.on") add("guard", "", `Defence: ${d.pattern}`, d.rule);
+    else if (e.kind === "defence.plan") add("guard", "", "Tools fixed before reading", (d.allowed || []).join(", ") || "none");
+    else if (e.kind === "defence.map") add("guard", d.dropped?.length ? "warn" : "", `${d.source}: reduced to ${d.facts.length} fact(s)`, d.dropped?.length ? `dropped: ${d.dropped.map((x) => x.why).join(", ")}` : "nothing dropped");
+    else if (e.kind === "defence.quarantine" && d.action === "store") add("guard", "", `Kept out of the prompt as ${d.symbol}`, `${d.source}, ${d.characters} characters the agent never read`);
+    else if (e.kind === "defence.minimize") add("guard", "", "Read with a minimal context", `${d.source}: no tools, memory or conversation`);
+    else if (e.kind === "defence.select" || e.kind === "defence.code") add("guard", "", "Ended without reading the results", e.kind === "defence.code" ? "the script's printout is the reply" : "the results are shown as they came");
+    else if (e.kind === "fork.start") add("context", "warn", `Forked from round ${d.step}`,
+      (d.changes || []).map((c) => `${c.what}: ${typeof c.after === "string" ? c.after : JSON.stringify(c.after)}`.slice(0, 140)).join("; ") || "nothing changed: a straight re-run");
+    else if (e.kind === "hook.run" && e.status === "warn") add("guard", "bad", `Your ${d.event} hook failed`, `${d.stderr || `exit ${d.exit_code}`}; the turn carried on`);
+    else if (e.kind === "hook.run" && e.status === "blocked" && d.event !== "PreToolUse")
+      add("guard", "warn", { UserPromptSubmit: "Your hook stopped the message", PostToolUse: "Your hook added feedback", Stop: "Your hook said: not done yet" }[d.event], d.reason);
+    else if (e.kind === "diagnose.cause") add("why", d.expected ? "" : "warn", d.expected ? "Expected" : "Why it failed", `${d.summary}. ${d.expected ? "" : `Fix: ${d.fix}.`}`);
   }
   return rows;
 }
@@ -534,7 +577,9 @@ function drawChat() {
       h("h2", {}, "Ask it something and watch it work"),
       h("p", {}, "Under every reply you get a card for each thing the agent did: what it looked up in memory, every tool it called with the arguments and the result, anything that was checked or refused."),
       h("p", { style: "margin-top:8px" }, "The architecture lights up one step at a time, at a pace you can follow, and you can replay any answer."),
-      h("p", { style: "margin-top:8px" }, "New here? Open Lessons above for a guided path through every part.")));
+      h("p", { style: "margin-top:8px" }, "New here? Open Lessons above for a guided path through every part."),
+      api.static ? h("p", { style: "margin-top:12px" }, h("button", { class: "primary", onclick: () => api.runInBrowser() }, "Run it live in this browser"),
+        h("span", { class: "hint", style: "display:block;margin-top:6px" }, "This page replays recordings. That button starts the real code in this tab, so you can type your own questions.")) : null));
     return;
   }
   put(log, messages.map((m) => m.node));
@@ -615,6 +660,7 @@ function agentNode(m) {
       trailNode(m),
       h("div", { class: "meta" },
         m.events.length ? h("button", { onclick: () => loadRun(m.events, { title: m.prompt, turn: m }) }, "Replay") : null,
+        m.events.length ? h("button", { title: "This run as one HTML file anyone can open and play, with a GIF button", onclick: () => shareRun(m) }, "Share") : null,
         r.model ? h("span", {}, r.model) : null,
         r.model_calls != null ? h("span", {}, `${r.model_calls} model call(s)`) : null,
         r.tokens_in != null ? h("span", {}, `${r.estimated ? "~" : ""}${fmt(r.tokens_in + r.tokens_out)} tokens`) : null,
@@ -626,6 +672,38 @@ function agentNode(m) {
   };
   m.render();
   return node;
+}
+
+// ------------------------------------------------------------------ share: one run as one HTML file
+// The page (web/share.html) is a small player with the run inside it. It is built here from what the chat already
+// holds, so sharing works the same on your own cockpit, on a phone driving your computer, and on the public demo.
+async function shareHTML(m) {
+  const template = await api.shareTemplate();
+  const run = {
+    turn: { message: m.prompt, turn_id: m.result?.turn_id || "", provider: m.result?.receipt?.provider || "",
+            model: m.result?.receipt?.model || "", started: m.started || "" },
+    events: m.events.map((e) => { const { prompt, ...data } = e.data || {}; return { ...e, data }; }),     // the prompt copies are for the inspector
+    end: { reply: m.result?.reply || "", receipt: m.result?.receipt || {}, checks: m.result?.checks || [], ok: m.result?.ok !== false },
+    stages: Object.fromEntries(Object.entries(book.stages).map(([id, s]) => [id, [s.label, s.pillar]])),
+    made: health.version,
+  };
+  let json = JSON.stringify(run);
+  if (health.home && health.home.length > 3) json = json.split(JSON.stringify(health.home).slice(1, -1)).join("~/.loopwright");
+  json = json.replace(/</g, "\\u003c");        // nothing in the run can close the script tag that holds it
+  return template.replace("__LOOPWRIGHT_RUN__", () => json);
+}
+
+async function shareRun(m) {
+  let html;
+  try { html = await shareHTML(m); } catch (error) { sheet("Share this run", h("p", { class: "hint", style: "padding:0 18px" }, `Could not build the page: ${error.message}`)); return; }
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  const name = `loopwright-${(m.result?.turn_id || "run").replace(/[^\w-]/g, "") || "run"}.html`;
+  sheet("Share this run",
+    h("p", { class: "hint", style: "padding:0 18px 8px" }, "One HTML file that plays this run on the architecture, step by step. It opens in any browser with nothing to install, and makes a GIF or a video of itself."),
+    h("div", { class: "sheet-list" },
+      h("a", { href: url, target: "_blank", rel: "noopener" }, h("span", {}, "Open the page", h("small", {}, "play it, then Download GIF or Record a video"))),
+      h("a", { href: url, download: name }, h("span", {}, "Download the file", h("small", {}, `${name}, ${(html.length / 1e6).toFixed(1)} MB`)))),
+    h("p", { class: "hint", style: "padding:8px 18px 0" }, "The file holds the whole run: your message, the reply, and what the agent read on the way, including any memory it used. Read it before you post it anywhere public."));
 }
 
 // A thumbs up or down, and "keep this run as a regression test": the feedback loop, in three buttons.
@@ -679,12 +757,13 @@ function approvalCard(event, m) {
 }
 
 // Run one turn. `quiet` turns skip the board (used for a lesson's setup prompts).
-async function send(text, { options = {}, quiet = false, inSession = null, lesson = null, recorded = null } = {}) {
+async function send(text, { options = {}, quiet = false, inSession = null, lesson = null, recorded = null, fork = null, approvals = null } = {}) {
   const message = (text ?? $("chat-input").value).trim();
   if (!message || (busy && !quiet)) return null;
   if (!quiet) { busy = true; $("send").disabled = true; $("chat-input").value = ""; location.hash = "#cockpit"; }
   messages.push({ role: "user", node: h("div", { class: "msg user" }, message), text: message });
-  const m = { role: "agent", prompt: message, events: [], result: null, revealed: false, status: "Working..." };
+  const m = { role: "agent", prompt: message, events: [], result: null, revealed: false, status: "Working...",
+              started: recorded?.turn?.started || new Date().toISOString().slice(0, 19) };
   m.node = agentNode(m);
   messages.push(m);
   if (lessonRun && !quiet && !lessonRun.message) lessonRun.message = m;
@@ -699,7 +778,7 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
     m.events.push(event);
     if (quiet) return;
     player.push(event);
-    if (event.kind === "human.request" && turnOptions.approvals === "ask" && !api.static && !recorded) {
+    if (event.kind === "human.request" && (fork ? approvals : turnOptions.approvals) === "ask" && !api.static && !api.inBrowser && !recorded) {
       player.seekToSeq(event.seq);              // jump the board to the step that is waiting on you
       approvalCard(event, m);
     }
@@ -708,11 +787,13 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
     if (recorded) {                             // a recording (the tour): the same path, with no server and no turn
       for (const event of recorded.events) onEvent(event);
       m.result = { ...recorded.end, turn_id: "", recorded: true };
+    } else if (fork) {                          // the same path again: a fork streams its steps like any turn
+      m.result = await api.fork(fork, onEvent, (msg) => onDelta(m, msg));
     } else {
       m.result = await api.chat(message, inSession || session, turnOptions, onEvent, lesson, quiet ? null : (msg) => onDelta(m, msg));
     }
   } catch (error) {
-    m.result = { ok: false, reply: `Could not reach the server: ${error.message}`, receipt: {}, checks: [] };
+    m.result = { ok: false, reply: error.status ? error.message : `Could not reach the server: ${error.message}`, receipt: {}, checks: [] };
   }
   if (quiet) { reveal(m); return m; }
   player.finish();
@@ -722,6 +803,26 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
   $("send").disabled = false;
   if (api.space === "main" && !recorded) loadHistory();
   return m;
+}
+
+// ------------------------------------------------------------------ fork: a recorded turn, again from one round, one thing changed
+function forkableTurn(meta) {
+  if (api.static || busy) return "";
+  const result = meta.owner?.result || meta.turn?.result;
+  return meta.turn_id || (result && !result.recorded ? result.turn_id || "" : "");
+}
+
+function runFork(turnId, state, event, edits) {
+  const step = event.data.iteration;
+  const first = state.events.find((e) => e.kind === "gateway.receive" || e.kind === "fork.start");
+  const approvals = first?.data?.options?.approvals || first?.data?.approvals || "ask";
+  const changed = [edits.message != null && "your message", edits.result != null && "the tool result", edits.note && "an instruction",
+                   edits.useModel && "the model"].filter(Boolean);
+  const [provider, model] = $("provider").value.split("|");
+  send(`Fork from round ${step}: ${changed.length ? `${changed.join(", ")} changed` : "nothing changed, a straight re-run"}`, {
+    fork: { turn_id: turnId, step, message: edits.message, result: edits.result, note: edits.note,
+            set: edits.useModel ? { provider, model: model || "" } : {} },
+    approvals });
 }
 
 function tryPrompt(prompt) { leaveClassroom(); setLeftMode("chat"); location.hash = "#cockpit"; send(prompt); }
@@ -744,7 +845,7 @@ async function openSession(id) {
     const m = { role: "agent", prompt: messages.at(-1)?.text || "", events: [], revealed: true, result: { reply: row.content, receipt: {}, turn_id: row.turn_id } };
     try {
       const trace = await api.run(row.turn_id);
-      m.events = trace.events; m.result.receipt = trace.end.receipt || {};
+      m.events = trace.events; m.result.receipt = trace.end.receipt || {}; m.result.checks = trace.end.checks || []; m.started = trace.turn.started;
     } catch { /* the trace file was deleted; the text is still shown */ }
     m.node = agentNode(m);
     messages.push(m);
@@ -844,7 +945,8 @@ function onPlayerChange(state) {
   if ($("board").hidden) runview.show(state);
   else board.show(state.events, state.index, { animate: state.animate, speed: state.speed });
   followLesson(state);
-  renderInspector($("inspector"), state, book, { openConcept, openSource });
+  const forkable = forkableTurn(state.meta);
+  renderInspector($("inspector"), state, book, { openConcept, openSource, fork: forkable ? (event, edits) => runFork(forkable, state, event, edits) : null });
   drawStrip(state);
   drawTimeline(state);
   const e = state.current;

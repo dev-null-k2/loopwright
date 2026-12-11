@@ -13,6 +13,10 @@ Roughly in order.
 - A cross-encoder behind the `endpoint` reranker, scored. A 3B chat model as reranker helped the paraphrased
   questions and hurt the easy ones.
 - The chat gateways run against the live services, with the results written up.
+- The 0.13 additions against the real thing: the AG-UI stream driven by an AG-UI front end, the MCP App drawn and
+  the tasks polled by third-party hosts and servers, hooks taken from real Claude Code setups, and imports of real
+  Claude Code and Codex sessions (shared with permission).
+- The six injection defences with a real model, scored on attacks and on tasks, next to the scripted numbers.
 
 **Then**
 - Held-out eval cases written by someone other than the author.

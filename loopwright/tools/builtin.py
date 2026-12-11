@@ -255,6 +255,19 @@ def search_notes(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return {"notes": [h.text for h in index.search(query, k=5)]}
 
 
+def search_history(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """Every earlier message, in every conversation, through SQLite's full-text index (memory/store.py)."""
+    query = str(args.get("query", "")).strip()
+    hits, how = ctx.store.search_history(query, k=max(1, min(int(args.get("k") or 5), 10)))
+    ctx.rec.emit("history.search", "episodic", f"Searched every past conversation: {len(hits)} match(es)",
+                 "Episodic memory keeps summaries; this reads the conversations themselves. Every message is in a full-text "
+                 "index (SQLite FTS5, ranked by BM25), so finding the words in thousands of messages takes milliseconds "
+                 "and no model call." + ("" if how == "fts5" else " This SQLite has no FTS5, so a plain word match was used."),
+                 src="tools", status="ok" if hits else "skip",
+                 data={"query": query, "how": how, "hits": [{k: h[k] for k in ("when", "session", "turn_id", "snippet")} for h in hits]})
+    return {"query": query, "how": how, "hits": hits}
+
+
 def send_message(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     """Writes to the local outbox. Nothing leaves the machine."""
     message_id = ctx.store.add_outbox(args["to"], args["body"])
@@ -372,6 +385,7 @@ def default_registry() -> Registry:
     from loopwright.scheduler import scheduler_tools
     from loopwright.tools.browser import browser_tool
     from loopwright.tools.delegate import delegate_tool
+    from loopwright.tools.discovery import run_tool_script_tool, search_tools_tool
     from loopwright.tools.shell import shell_tool
     from loopwright.tools.web_search import web_search_tool
     return Registry([
@@ -416,6 +430,11 @@ def default_registry() -> Registry:
         Tool("save_note", "Save a short note for the user.", _obj({"text": _S}, ["text"]), save_note, effect="write"),
         Tool("search_notes", "Search the user's saved notes. Leave the query empty to list recent notes.",
              _obj({"query": _S}, []), search_notes, private=True),
+        Tool("search_history", "Search every earlier conversation with the user by words: what they asked, what you "
+             "answered, in any session. Use it when the user asks what was said, decided or asked before.",
+             _obj({"query": {**_S, "description": "the words to look for"},
+                   "k": {"type": "integer", "description": "how many exchanges to return, default 5"}}, ["query"]),
+             search_history, private=True, stage="episodic"),
         Tool("send_message", "Send a message to someone on the user's behalf. This has effects outside the "
              "conversation, so the user is asked to approve it first.",
              _obj({"to": _S, "body": _S}, ["to", "body"]), send_message, effect="external"),
@@ -438,4 +457,6 @@ def default_registry() -> Registry:
              "triage or research-digest) and return its result. Use name 'list' to see what exists.",
              _obj({"name": _S, "input": {**_S, "description": "the text the workflow works on, if it takes any"}}, ["name"]),
              run_workflow, stage="workflow"),
+        search_tools_tool(),          # offered only with Options.tool_search (deferred loading)
+        run_tool_script_tool(),       # offered only with Options.code_mode
     ])

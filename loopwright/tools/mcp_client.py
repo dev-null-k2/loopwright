@@ -40,9 +40,21 @@ this client speaks both and works out which one it has:
           with one of the errors the new revision defines. Anything else on a
           4xx means an older server: fall back to `initialize`.
 
+TWO EXTENSIONS. This client says it handles both on every request:
+
+  tasks   a server may answer a tools/call with a task instead of the
+          result. The client polls tasks/get until it finishes, cancels it
+          if it runs past the time limit, and answers a question the task
+          asks along the way (status input_required) with "decline": there is
+          no person to ask in the middle of a tool call.
+  apps    a tool may name an interface (`_meta.ui.resourceUri`, a ui://
+          resource of HTML). After such a call, an `mcp.app` step records the
+          result, and the cockpit can draw the interface in a sandboxed frame
+          with the network shut off.
+
 Not here: OAuth sign-in (pass a token in `headers`), the retired HTTP+SSE
 transport from 2024, and answering a server that asks the client for input
-(sampling or elicitation); such a result is reported as an error.
+outside a task (sampling or elicitation); such a result is reported as an error.
 """
 
 from __future__ import annotations
@@ -65,6 +77,12 @@ from loopwright import __version__
 from loopwright.models._http import read_stream
 from loopwright.tools.registry import Registry, Tool, ToolContext, ToolError, TransientToolError
 
+UI_EXT, TASKS_EXT = "io.modelcontextprotocol/ui", "io.modelcontextprotocol/tasks"
+APP_MIME = "text/html;profile=mcp-app"
+CAPABILITIES = {"extensions": {UI_EXT: {"mimeTypes": [APP_MIME]}, TASKS_EXT: {}}}
+APP_RESULT_CHARS = 600_000          # a result bigger than this is not kept for the interface (the trace would balloon)
+TERMINAL = ("completed", "failed", "cancelled")
+OPEN: dict[str, Any] = {}           # "<home>::<server>" -> its live connection, for reading an interface later
 MODERN = "2026-07-28"               # the stateless revision: per-request metadata, no handshake
 LEGACY = "2025-11-25"               # the last revision that opens with `initialize`
 META = "io.modelcontextprotocol/"
@@ -79,7 +97,7 @@ TOKEN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")       # what an HTTP heade
 def request_meta(version: str = MODERN) -> dict[str, Any]:
     """What every modern request carries: the version it speaks and who is asking."""
     return {f"{META}protocolVersion": version, f"{META}clientInfo": {"name": "loopwright", "version": __version__},
-            f"{META}clientCapabilities": {}}
+            f"{META}clientCapabilities": CAPABILITIES}
 
 
 def is_modern_error(reply: Any) -> bool:
@@ -178,14 +196,57 @@ class _Connection:
     def tools(self) -> list[dict[str, Any]]:
         return (self.request("tools/list") or {}).get("tools", [])
 
-    def call(self, tool: str, arguments: dict[str, Any]) -> str:
-        result = self.request("tools/call", {"name": tool, "arguments": arguments}, tool=tool) or {}
+    def call(self, tool: str, arguments: dict[str, Any], on_task: Any = None) -> str:
+        return self.text(self.call_result(tool, arguments, on_task))
+
+    @staticmethod
+    def text(result: dict[str, Any]) -> str:
         text = "\n".join(part.get("text", "") for part in result.get("content", []) if part.get("type") == "text")
         if not text and result.get("structuredContent") is not None:
             text = json.dumps(result["structuredContent"], ensure_ascii=False)
         if result.get("isError"):
             raise ToolError(text or "the MCP tool reported an error")
         return text
+
+    def call_result(self, tool: str, arguments: dict[str, Any], on_task: Any = None, limit_s: float = CALL_S) -> dict[str, Any]:
+        """tools/call, whole. A task is followed to its end (the tasks extension); `on_task(what, task)` hears how it went."""
+        result = self.request("tools/call", {"name": tool, "arguments": arguments}, tool=tool) or {}
+        if result.get("resultType") != "task":
+            return result
+        task, say = result, on_task or (lambda what, task: None)
+        say("created", task)
+        deadline = time.monotonic() + limit_s
+        while task.get("status") not in TERMINAL:
+            if time.monotonic() > deadline:
+                self.request("tasks/cancel", {"taskId": task["taskId"]}, tool=task["taskId"])
+                say("cancelled", task)
+                raise TransientToolError(f"{self.name}: the task for {tool} ran past {limit_s:.0f}s and was cancelled")
+            if task.get("status") == "input_required":           # nobody to ask mid-call: every question gets a no
+                asked = task.get("inputRequests") or {}
+                say("input_required", task)
+                self.request("tasks/update", {"taskId": task["taskId"], "inputResponses": {
+                    key: {"action": "decline"} for key in asked}}, tool=task["taskId"])
+            time.sleep(min(max(int(task.get("pollIntervalMs") or 500), 100), 5000) / 1000)
+            task = {**task, **(self.request("tasks/get", {"taskId": task["taskId"]}, tool=task["taskId"]) or {})}
+        say(task["status"], task)
+        if task["status"] == "failed":
+            raise ToolError(f"{self.name}: the task for {tool} failed: {(task.get('error') or {}).get('message', task.get('statusMessage', ''))}")
+        if task["status"] == "cancelled":
+            raise ToolError(f"{self.name}: the server cancelled the task for {tool}")
+        return task.get("result") or {}
+
+    def read_app(self, uri: str) -> dict[str, Any]:
+        """An interface a tool names: resources/read of a ui:// resource -> {html, meta}."""
+        if not str(uri).startswith("ui://"):
+            raise ToolError("an interface must be a ui:// resource")
+        contents = (self.request("resources/read", {"uri": uri}) or {}).get("contents") or []
+        page = next((c for c in contents if isinstance(c, dict) and str(c.get("mimeType", "")).startswith("text/html")), None)
+        if page is None:
+            raise ToolError(f"{self.name}: {uri} is not an HTML interface")
+        html = page.get("text")
+        if html is None and page.get("blob"):
+            html = base64.b64decode(page["blob"]).decode("utf-8", "replace")
+        return {"html": str(html or ""), "meta": (page.get("_meta") or {}).get("ui") or {}, "mimeType": page.get("mimeType")}
 
     def describe(self) -> str:
         return f"{self.transport}, {self.era} protocol ({self.version})"
@@ -258,7 +319,8 @@ class MCPConnection(_Connection):
         self._id += 1
         hello = self._id
         self._send({"jsonrpc": "2.0", "id": hello, "method": "initialize",
-                    "params": {"protocolVersion": LEGACY, "capabilities": {}, "clientInfo": {"name": "loopwright", "version": __version__}}})
+                    "params": {"protocolVersion": LEGACY, "capabilities": {"extensions": {UI_EXT: {"mimeTypes": [APP_MIME]}}},
+                               "clientInfo": {"name": "loopwright", "version": __version__}}})
         deadline = time.monotonic() + START_S
         while True:
             reply = self._wait({probe, hello}, deadline - time.monotonic())
@@ -374,7 +436,8 @@ class MCPHttpConnection(_Connection):
     def _initialize(self) -> None:
         self._id += 1
         hello = {"jsonrpc": "2.0", "id": self._id, "method": "initialize",
-                 "params": {"protocolVersion": LEGACY, "capabilities": {}, "clientInfo": {"name": "loopwright", "version": __version__}}}
+                 "params": {"protocolVersion": LEGACY, "capabilities": {"extensions": {UI_EXT: {"mimeTypes": [APP_MIME]}}},
+                            "clientInfo": {"name": "loopwright", "version": __version__}}}
         status, reply, headers = self._post(hello, {})
         if reply is None or "result" not in reply:
             detail = ((reply or {}).get("error") or {}).get("message") or f"HTTP {status}"
@@ -466,6 +529,40 @@ def _say(ctx: ToolContext, connection: _Connection, server: str, tool: str, ms: 
                        "protocol_version": connection.version})
 
 
+def _task_step(ctx: ToolContext, server: str, tool: str, what: str, task: dict[str, Any]) -> None:
+    status = "warn" if what in ("input_required", "cancelled", "failed") else "ok"
+    ctx.rec.emit("mcp.task", "tools", {"created": f"MCP task: {tool} on '{server}' runs in the background",
+                                       "input_required": f"MCP task: {tool} asked a question; answered no",
+                                       "completed": f"MCP task: {tool} finished",
+                                       "failed": f"MCP task: {tool} failed",
+                                       "cancelled": f"MCP task: {tool} was cancelled"}.get(what, f"MCP task: {what}"),
+                 "The server chose to run this call as a task (the MCP tasks extension): instead of holding the request "
+                 "open, it returned a task id, and this client polls tasks/get until it is done. "
+                 + ("The task stopped to ask a question. There is no person to ask in the middle of a tool call, so the "
+                    "answer is no, and the server carries on with that." if what == "input_required" else
+                    "A task that runs past the time limit is cancelled with tasks/cancel." if what == "created" else ""),
+                 src="toolgate", status=status,
+                 data={"server": server, "tool": tool, "event": what, "task_id": task.get("taskId"), "status": task.get("status"),
+                       "status_message": task.get("statusMessage", ""), "questions": list(task.get("inputRequests") or {})})
+
+
+def _app_step(ctx: ToolContext, server: str, tool: str, uri: str, args: dict[str, Any], result: dict[str, Any]) -> None:
+    kept = result if len(json.dumps(result, ensure_ascii=False, default=str)) <= APP_RESULT_CHARS else \
+        {"content": result.get("content", [])[:3], "note": "the full result was too large to keep"}
+    ctx.rec.emit("mcp.app", "tools", f"MCP app: {tool} comes with an interface ({uri})",
+                 "The tool names an interface: a page of HTML on the server (an MCP App). The cockpit can draw it in a "
+                 "sandboxed frame with the network shut off, and hand it this call's arguments and result over "
+                 "postMessage. The model is not shown the page; it reads the result as text, as before.",
+                 src="toolgate", data={"server": server, "tool": tool, "uri": uri, "arguments": args, "result": kept})
+
+
+def app_uri(remote: dict[str, Any]) -> str:
+    meta = remote.get("_meta") if isinstance(remote.get("_meta"), dict) else {}
+    uri = (meta.get("ui") or {}).get("resourceUri") if isinstance(meta.get("ui"), dict) else None
+    uri = uri or meta.get("ui/resourceUri")              # the deprecated flat key
+    return str(uri) if isinstance(uri, str) and uri.startswith("ui://") else ""
+
+
 def connect(name: str, spec: dict[str, Any]) -> _Connection:
     """An entry of mcp.json -> a live connection. `url` means HTTP; `command` means a child process."""
     if spec.get("url"):
@@ -488,17 +585,23 @@ def load_mcp_tools(home: Path, registry: Registry) -> list[dict[str, Any]]:
     for name, spec in servers.items():
         try:
             connection = connect(name, spec)
+            OPEN[f"{Path(home)}::{name}"] = connection
             added = []
             for remote in connection.tools():
                 local = f"{name}__{remote['name']}"
 
-                def run(args: dict[str, Any], ctx: ToolContext, _c=connection, _t=remote["name"], _s=name) -> str:
+                def run(args: dict[str, Any], ctx: ToolContext, _c=connection, _t=remote["name"], _s=name,
+                        _ui=app_uri(remote)) -> str:
                     began = time.perf_counter()
+                    heard = (lambda what, task: _task_step(ctx, _s, _t, what, task)) if ctx is not None else None
                     try:
-                        return _c.call(_t, args)
+                        result = _c.call_result(_t, args, heard)
                     finally:
                         if ctx is not None:                     # None when a test calls the function outside a turn
                             _say(ctx, _c, _s, _t, int((time.perf_counter() - began) * 1000))
+                    if _ui and ctx is not None and not result.get("isError"):
+                        _app_step(ctx, _s, _t, _ui, args, result)
+                    return _c.text(result)
 
                 registry.add(Tool(local, f"[from MCP server '{name}'] {remote.get('description', '')}"[:600],
                                   remote.get("inputSchema") or {"type": "object", "properties": {}}, run,

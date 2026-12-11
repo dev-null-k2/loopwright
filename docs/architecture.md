@@ -34,16 +34,21 @@ flowchart LR
 
 ## One turn
 
-`Agent.run_turn` in [`harness.py`](../loopwright/harness.py) is six calls:
+`Agent.run_turn` in [`harness.py`](../loopwright/harness.py) is eight calls:
 
 | Call | Steps | What happens |
 |---|---|---|
 | `_arrive` | scheduler, gateway, input guard | Who started the turn (a person through some door, or a clock) and the one filter on their text |
-| `_prepare` | working memory, skills, profile and preferences, the memory index, retrieval gate, subjects opened by name, check-before cues, memory search, context | Everything that decides what the model will see. Ends with `context.build`, which carries the full prompt and a token count per section |
-| `_run_loop` | model, tool gate, tools, tool-result guard, checkpoints | [`loop.py`](../loopwright/loop.py): call the model, run what it asks for, append results, repeat |
+| `_prompt_hooks` | your `UserPromptSubmit` hooks | Your commands see the message first; one can stop it, or add context ([`hooks.py`](../loopwright/hooks.py)) |
+| `_prepare` | working memory, skills, profile and preferences, the memory index, retrieval gate, subjects opened by name, check-before cues, memory search, deferred tools, context, an injection-defence pattern | Everything that decides what the model will see. Ends with `context.build`, which carries the full prompt and a token count per section |
+| `_run_loop` | model, tool gate (with your `PreToolUse` and `PostToolUse` hooks), tools, tool-result guard, checkpoints | [`loop.py`](../loopwright/loop.py): call the model, run what it asks for, append results, repeat. A defence pattern may end it early |
 | `_review` | critic | Only with `pattern=reflect`: grade the draft, allow one revision |
-| `_guard_reply` | output guard | Mask secrets, verify citations |
-| `_finish` | reply, save, consolidation, skill learning, turn checks, receipt, trace | Runs even when the turn failed, so there is always a reply and always a trace. After a successful turn that took several tools, skill learning may write a draft skill, or a draft revision of one that was used; drafts wait for your approval ([docs/skills.md](skills.md)) |
+| `_stop_hooks` | your `Stop` hooks | One can send the loop round once more, with its reason as the next instruction |
+| `_guard_reply` | grounding, output guard | Check the reply's numbers and claims against what ran ([`grounding.py`](../loopwright/grounding.py)), mask secrets, verify citations |
+| `_finish` | reply, save, consolidation, skill learning, turn checks, diagnosis, receipt, cost advice, trace | Runs even when the turn failed, so there is always a reply and always a trace. After a successful turn that took several tools, skill learning may write a draft skill, or a draft revision of one that was used; drafts wait for your approval ([docs/skills.md](skills.md)). A failed check is traced back to the layer that caused it ([`diagnose.py`](../loopwright/diagnose.py)) |
+
+`Agent.resume` is the same from `_run_loop` on, starting at a saved checkpoint; [`fork.py`](../loopwright/fork.py)
+uses it to re-run a recorded turn from any round with one thing changed, in a scratch copy of the state.
 
 A message of the form `/workflow <name>` takes a different middle: instead of `_prepare`, `_run_loop` and
 `_review`, the harness runs `_run_workflow`, which executes a fixed graph from

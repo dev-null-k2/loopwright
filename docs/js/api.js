@@ -11,6 +11,15 @@
 
 let demo = null;
 let remote = null;            // { url: "https://…/", key, space } when this page drives an agent on another computer
+let python = null;            // { fetch } when the agent runs in this tab (Pyodide: loopwright/web/js/pyodide.js)
+
+const IN_BROWSER = "loopwright.inbrowser";
+const wantsBrowser = () => {
+  try {
+    if (new URLSearchParams(location.search).get("run") === "browser") localStorage.setItem(IN_BROWSER, "1");
+    return localStorage.getItem(IN_BROWSER) === "1";
+  } catch { return new URLSearchParams(location.search).get("run") === "browser"; }
+};
 
 const SAVED = "loopwright.connection";
 const saved = {
@@ -48,6 +57,7 @@ function addressSpace(url) {
 }
 
 function request(path, init = {}) {
+  if (python) return python.fetch(path, init);
   if (!remote) return fetch(path, init);
   const options = { ...init, headers: { ...(init.headers || {}), "x-loopwright-key": remote.key } };
   if (remote.space) options.targetAddressSpace = remote.space;
@@ -63,6 +73,7 @@ async function getJSON(url, init) {
 // Is there a tunnel or forwarder between this page and the server? Those may hold a stream back
 // until it ends (Cloudflare's quick tunnels do), and a phone drops streams when its screen locks.
 function proxied() {
+  if (python) return false;            // answered in this tab: the whole stream arrives in one piece
   if (remote) return true;
   const host = location.hostname;
   return !(host === "localhost" || host === "[::1]" || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host.endsWith(".local"));
@@ -94,7 +105,11 @@ async function stream(url, body, onMessage) {
     }
   }
   const response = await request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (!response.ok || !response.body) throw Object.assign(new Error(`${url}: ${response.status}`), { status: response.status });
+  if (!response.ok || !response.body) {
+    let said = "";
+    try { said = (await response.json()).error || ""; } catch { /* not JSON: the status will do */ }
+    throw Object.assign(new Error(said || `${url}: ${response.status}`), { status: response.status });
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -141,6 +156,8 @@ export const api = {
 
   remote: null,             // the address of the computer this page is driving, when it is
   unreachable: null,        // { url, why } when a saved computer did not answer and the demo is showing instead
+  inBrowser: false,         // the real package is running in this tab (Pyodide)
+  browserError: "",         // why starting it in this tab failed, when it did
 
   async init() {
     const link = parseLink(location.href);                      // arrived by a connect link
@@ -163,10 +180,26 @@ export const api = {
         this.unreachable = { url: target.url, wake: target.wake || "", why: error.status === 403 ? "key" : addressSpace(target.url) ? "blocked" : "offline" };
       }
     }
+    if (wantsBrowser()) {
+      try {
+        const { startPython } = await import("./pyodide.js");
+        python = await startPython();
+        this.inBrowser = true;
+        return await getJSON("api/health");
+      } catch (error) {
+        python = null;
+        this.browserError = error.message;
+      }
+    }
     demo = await (await fetch("demo/data.json")).json();
     this.static = true;
     return demo.health;
   },
+
+  // Run the real package in this tab, or go back to the recordings. Either way the page starts again.
+  runInBrowser() { try { localStorage.setItem(IN_BROWSER, "1"); } catch { /* private mode */ } location.search = "?run=browser"; },
+  leaveBrowser() { try { localStorage.removeItem(IN_BROWSER); } catch { /* private mode */ } location.search = ""; },
+  inBrowserKept: () => Boolean(python?.kept),
 
   // Point this page at a computer (a pasted connect link), or back at the recorded demo.
   connect(text) {
@@ -188,12 +221,17 @@ export const api = {
   },
 
   handbook: () => (demo ? demo.handbook : getJSON("api/handbook")),
+  // the share page's template is a file next to this page, on your cockpit and on the public copy alike
+  async shareTemplate() { const response = await fetch("share.html"); if (!response.ok) throw new Error(`share.html: ${response.status}`); return response.text(); },
   memory() { return demo ? demo.memory : getJSON(`api/memory${this.q()}`); },
   overview() { return demo ? demo.overview : getJSON(`api/overview${this.q()}`); },
   tools() { return demo ? demo.tools : getJSON(`api/tools${this.q()}`); },
   async sessions() { return demo ? [] : (await getJSON("api/sessions")).sessions; },
   async transcript(id) { return (await getJSON(`api/sessions/${encodeURIComponent(id)}`)).messages; },
   async runs() { return demo ? demo.runs.filter((r) => !r.lesson || r.main).map((r) => r.summary) : (await getJSON(`api/runs${this.q()}`)).runs; },
+  importRuns(payload) { return demo ? Promise.resolve({ error: "The recorded demo cannot read files. Run it in this browser, or install Loopwright." }) : soft("api/runs/import", { ...payload, space: this.space }); },
+  async searchHistory(q) { return demo ? { hits: [], how: "" } : getJSON(`api/history/search?q=${encodeURIComponent(q)}${this.q() ? `&space=${this.space}` : ""}`); },
+  async foundRuns() { return demo || python ? { found: [] } : getJSON("api/runs/found"); },
   async run(id) { return demo ? demo.runs.find((r) => r.turn.turn_id === id) : getJSON(`api/runs/${id}${this.q()}`); },
   resetClassroom() { return demo ? null : post("api/classroom/reset", {}); },
   saveSkill(skill) { return post("api/skills", { ...skill, space: this.space }); },
@@ -201,6 +239,7 @@ export const api = {
   saveIdentity(text) { return post("api/identity", { text, space: this.space }); },
   toggleTool(name, enabled) { return post("api/tools/toggle", { name, enabled, space: this.space }); },
   addMcp(server) { return post("api/mcp", { ...server, space: this.space }); },
+  mcpApp(server, uri) { return getJSON(`api/mcp/app?server=${encodeURIComponent(server)}&uri=${encodeURIComponent(uri)}${this.q() ? `&space=${this.space}` : ""}`); },
   removeMcp(name) { return getJSON(`api/mcp/${name}${this.q()}`, { method: "DELETE" }); },
   async evalReport() { return demo ? demo.evals : (await getJSON("api/evals/report")).report; },
   async evalTrace(id) { return demo ? demo.evalTraces[id] : getJSON(`api/evals/trace/${id}`); },
@@ -212,7 +251,7 @@ export const api = {
   // A recorded run, for the tour: the demo's own on the public page, tour.json (shipped with the cockpit) otherwise.
   async recording(message) {
     if (demo) return demo.runs.find((r) => r.main && r.turn.message === message) || null;
-    this._tour ||= getJSON("tour.json").catch(() => ({ runs: [] }));
+    this._tour ||= fetch("tour.json").then((r) => r.json()).catch(() => ({ runs: [] }));      // a file next to this page
     return (await this._tour).runs.find((r) => r.turn.message === message) || null;
   },
 
@@ -223,7 +262,7 @@ export const api = {
       const recorded = lesson && demo.runs.find((r) => r.lesson === lesson && r.turn.message === message);
       const { run, exact } = recorded ? { run: recorded, exact: true } : closestRun(message);
       for (const event of run.events) onEvent(event);
-      const note = exact ? "" : `This page is a recorded demo, so it cannot run new requests. Showing the closest recorded run: "${run.turn.message}". To ask anything, connect your computer (the button at the top).\n\n`;
+      const note = exact ? "" : `This page is a recorded demo. Showing the closest recorded run: "${run.turn.message}". To ask your own question, run Loopwright in this browser, or connect your computer (the button at the top).\n\n`;
       return { ...run.end, reply: note + run.end.reply, turn_id: run.turn.turn_id, recorded: true };
     }
     let result = null;
@@ -233,6 +272,17 @@ export const api = {
       else if (msg.type === "done") result = msg;
     });
     return result || { ok: false, reply: "The connection closed before the turn finished.", receipt: {}, checks: [] };
+  },
+
+  // Re-run a recorded turn from one round of its loop with one thing changed (loopwright/fork.py). Streams like chat.
+  async fork(spec, onEvent, onDelta = null) {
+    let result = null;
+    await stream("api/fork", { ...spec, space: this.space }, (msg) => {
+      if (msg.type === "event") onEvent(msg);
+      else if (msg.type === "delta") onDelta?.(msg);
+      else if (msg.type === "done") result = msg;
+    });
+    return result || { ok: false, reply: "The connection closed before the fork finished.", receipt: {}, checks: [] };
   },
 
   approve: (call_id, approved) => post("api/approve", { call_id, approved }),
@@ -268,7 +318,9 @@ export const api = {
     return getJSON(`api/skills${this.q()}`);
   },
   async skillHistory(name) { return demo ? { versions: [] } : getJSON(`api/skills/history/${encodeURIComponent(name)}${this.q()}`); },
-  approveDraft(name, edits = null) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/approve`, { edits, space: this.space }); },
+  approveDraft(name, edits = null, confirmRisk = false) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/approve`, { edits, confirm_risk: confirmRisk, space: this.space }); },
+  testDraft(name) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/test`, { space: this.space }); },
+  releaseSkill(name) { return soft(`api/skills/release/${encodeURIComponent(name)}`, { space: this.space }); },
   discardDraft(name) { return soft(`api/skills/drafts/${encodeURIComponent(name)}/discard`, { space: this.space }); },
   restoreSkill(name, version) { return soft(`api/skills/restore/${encodeURIComponent(name)}`, { version, space: this.space }); },
   async skillHub() { return demo ? demo.hub || { hubs: [] } : getJSON(`api/skills/hub${this.q()}`); },

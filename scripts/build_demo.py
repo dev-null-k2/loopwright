@@ -79,6 +79,7 @@ def record(agent: Agent, prompt: str, session: str, options: dict, **tags) -> di
     # recorded as the cockpit would run it: with someone watching, so the reply is streamed and the trace says so
     result = agent.run_turn(prompt, session=session, options=Options.from_dict({**BASE, **options}), live=[lambda piece: None])
     trace = read_trace(result.trace_path)
+    trace["end"].pop("conversation", None)         # kept for forks, which the static page cannot run
     trace["turn"]["started"] = NOW.isoformat(timespec="seconds")
     receipt = trace["end"]["receipt"]
     return {**trace, **tags, "summary": {
@@ -145,6 +146,7 @@ def main() -> None:
     report = run_all(work / "evals")
     eval_traces = {p.stem: read_trace(p) for p in sorted((work / "evals" / "traces").glob("*.jsonl"))}
     for trace in eval_traces.values():          # the eval traces are for the board, so drop the bulky prompt copies
+        trace["end"].pop("conversation", None)
         for event in trace["events"]:
             event["data"].pop("prompt", None)
 
@@ -152,6 +154,7 @@ def main() -> None:
     compare_traces = {}
     for path in sorted((work / "compare" / "traces").glob("*/*.jsonl")):
         trace = read_trace(path)
+        trace["end"].pop("conversation", None)
         for event in trace["events"]:
             event["data"].pop("prompt", None)
         compare_traces[f"{path.parent.name}/{path.stem}"] = trace

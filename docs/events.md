@@ -13,6 +13,7 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `browser.start` | Subagents | [Browser agent](glossary.md#browser-agent) |
 | `checkpoint.resume` | Checkpoints | [Checkpointing](glossary.md#checkpointing) |
 | `checkpoint.save` | Checkpoints | [Checkpointing](glossary.md#checkpointing) |
+| `code.run` | Tools | [Code mode (programmatic tool calling)](glossary.md#code-mode) |
 | `consolidate.episode` | Episodic memory | [Episodic memory](glossary.md#episodic-memory) |
 | `consolidate.error` | Consolidation | [Memory consolidation](glossary.md#consolidation) |
 | `consolidate.extract` | Consolidation | [Memory consolidation](glossary.md#consolidation) |
@@ -21,19 +22,36 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `context.build` | Context builder | [Context engineering](glossary.md#context-engineering) |
 | `context.compact` | Context builder | [Compaction](glossary.md#compaction) |
 | `context.trim` | Context builder | [Tool-result trimming](glossary.md#trimming) |
+| `cost.advice` | Cost receipt | [Cost and latency advice](glossary.md#cost-advice) |
 | `cost.receipt` | Cost receipt | [Cost and latency accounting](glossary.md#cost-accounting) |
 | `critic.review` | Critic | [Evaluator-optimizer](glossary.md#evaluator-optimizer) |
+| `defence.code` | Model gateway | [Code-then-execute](glossary.md#code-then-execute) |
+| `defence.map` | Tool-result guard | [LLM map-reduce](glossary.md#llm-map-reduce) |
+| `defence.minimize` | Context builder | [Context minimization](glossary.md#context-minimization) |
+| `defence.on` | Context builder | [Injection-defence patterns](glossary.md#injection-defence-patterns) |
+| `defence.plan` | Planner | [Plan-then-execute (as a defence)](glossary.md#plan-then-execute) |
+| `defence.quarantine` | Output guardrails | [Dual LLM pattern](glossary.md#dual-llm) |
+| `defence.quarantine` | Tool-result guard | [Dual LLM pattern](glossary.md#dual-llm) |
+| `defence.select` | Model gateway | [Action-selector pattern](glossary.md#action-selector) |
+| `diagnose.cause` | Evals | [Root-cause analysis of a failed turn](glossary.md#root-cause) |
 | `evals.online` | Evals | [Online evals](glossary.md#online-evals) |
+| `fork.start` | Checkpoints | [Forking a run](glossary.md#fork) |
 | `gateway.receive` | Gateway | [Harness](glossary.md#harness) |
+| `guard.grounding` | Output guardrails | [Hallucination and grounding](glossary.md#hallucination) |
 | `guard.input` | Input guardrails | [Input guardrails](glossary.md#guardrails) |
 | `guard.output` | Output guardrails | [Output guardrails](glossary.md#output-guardrails) |
 | `guard.tool_result` | Tool-result guard | [Prompt injection](glossary.md#prompt-injection) |
+| `history.search` | Episodic memory | [Searching past conversations](glossary.md#session-search) |
 | `human.decision` | Human approval | [Human in the loop](glossary.md#human-in-the-loop) |
 | `human.request` | Human approval | [Human in the loop](glossary.md#human-in-the-loop) |
+| `import.source` | Trace | [Replaying other agents' runs](glossary.md#imported-runs) |
 | `kb.search` | Knowledge base (RAG) | [RAG](glossary.md#rag) |
+| `lab.inject` | Context builder | [Silent failures](glossary.md#silent-failures) |
 | `loop.observe` | Model gateway | [Agent loop (ReAct)](glossary.md#react-loop) |
 | `loop.stop` | Model gateway | [Stop conditions](glossary.md#stop-conditions) |
+| `mcp.app` | Tools | [MCP Apps](glossary.md#mcp-apps) |
 | `mcp.call` | Tools | [MCP client](glossary.md#mcp-client) |
+| `mcp.task` | Tools | [MCP tasks](glossary.md#mcp-tasks) |
 | `memory.cue` | Retrieval gate | [Check-before cues](glossary.md#check-before) |
 | `memory.episodes` | Episodic memory | [Episodic memory](glossary.md#episodic-memory) |
 | `memory.files` | Semantic memory | [Memory as files](glossary.md#memory-files) |
@@ -61,19 +79,24 @@ An event is a JSON object: `seq`, `t_ms`, `kind`, `stage` (the box), `src` (the 
 | `schedule.fire` | Scheduler | [Scheduled and proactive agents](glossary.md#scheduled-agents) |
 | `shell.run` | Tools | [Code execution sandbox](glossary.md#code-sandbox) |
 | `skill.propose` | Skills (procedural) | [Self-improving skills](glossary.md#self-improving-skills) |
+| `skill.quarantine` | Skills (procedural) | [Skill safety: scan, quarantine, replay](glossary.md#skill-safety) |
 | `skill.refine` | Skills (procedural) | [Self-improving skills](glossary.md#self-improving-skills) |
+| `skill.scan` | Skills (procedural) | [Skill safety: scan, quarantine, replay](glossary.md#skill-safety) |
 | `skills.create` | Skills (procedural) | [Skills (procedural memory)](glossary.md#procedural-memory) |
 | `skills.match` | Skills (procedural) | [Skills (procedural memory)](glossary.md#procedural-memory) |
 | `subagent.return` | Subagents | [Subagents](glossary.md#subagents) |
 | `subagent.spawn` | Subagents | [Subagents](glossary.md#subagents) |
 | `subagent.start` | Subagents | [Subagents](glossary.md#subagents) |
 | `tool.error` | Tools | [Tool error handling](glossary.md#tool-errors) |
+| `tool.partial` | Tools | [Silent failures](glossary.md#silent-failures) |
 | `tool.retry` | Tools | [Tool error handling](glossary.md#tool-errors) |
 | `tool.run` | Tools | [Tool calling](glossary.md#tool-calling) |
 | `toolgate.check` | Tool gate | [Tool gate](glossary.md#tool-gate) |
 | `toolgate.coerce` | Tool gate | [Argument coercion](glossary.md#argument-coercion) |
 | `toolgate.idempotent` | Tool gate | [Idempotency](glossary.md#idempotency) |
 | `toolgate.refuse` | Tool gate | [Tool gate](glossary.md#tool-gate) |
+| `tools.defer` | Context builder | [Deferred tool loading (tool search)](glossary.md#tool-search) |
+| `tools.discover` | Tools | [Deferred tool loading (tool search)](glossary.md#tool-search) |
 | `trace.write` | Trace | [Tracing](glossary.md#tracing) |
 | `turn.failed` | Model gateway | [Model fallback](glossary.md#fallback) |
 | `web.search` | Tools | [Web search](glossary.md#web-search) |

@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.13.0
+
+Thirteen gaps closed, found by comparing Loopwright with the agent harnesses, observability tools and protocols
+people use in late 2026: share and fork a run, check the answer, run it in a browser, replay other agents, and the
+defences and protocols the field has settled on.
+
+**Watch, share, rewind**
+- **Share a run as one file.** Share under a reply, or `loopwright share last`, writes one HTML page that plays the
+  turn on the architecture with every step, the reply and the receipt, and opens anywhere with nothing installed.
+  It makes a GIF of itself (an encoder is inside the page) or a video; `--gif run.gif` does it from the terminal
+  through a headless Chrome. Prompt copies and the conversation are left out, long texts cut, your home folder
+  written as `~/.loopwright`.
+- **Fork any round.** In a recorded turn, Fork from this round (or `loopwright fork <turn> --at N`) changes your
+  message, the tool result just before, an instruction or the model, and runs the loop again from there, with
+  everything before it exactly as recorded. Traces now keep the conversation, and each model call a real copy of its
+  newest messages (it used to keep a reference that later trimming changed). Forks run in a scratch copy of your
+  state and are kept beside the original. New event `fork.start`; eval case `rel-21`.
+- **Replay other agents.** `loopwright runs import` reads a Claude Code session, a Codex rollout or an OpenTelemetry
+  GenAI trace and plays it on the same board; `runs found` lists the sessions on this computer; Activity has an
+  import panel. New event `import.source`.
+- **Run it in a browser.** The public page can start the real package in the tab with Pyodide (`?run=browser`):
+  memory in IndexedDB, approvals as the browser's own dialog, lessons, sharing. The shell, browsing, MCP and model
+  comparisons are off there. `scripts/check_inbrowser.py` drives it.
+- **Search every conversation.** Every message is indexed with SQLite FTS5 (BM25); the `search_history` tool,
+  `loopwright search` and a search box in Activity. Eval case `mem-28`.
+
+**Answers you can trust more**
+- **Grounding check.** Before a reply leaves, its numbers must come from a tool, the request or a value computed from
+  a tool's lists; claims to have sent, booked, saved, scheduled, run or remembered something must match calls that
+  succeeded; a tool's partial-results flag must be mentioned. With guardrails on, a note names what nothing backs.
+  New turn check, events `guard.grounding` and `tool.partial`, Lab switches for a model that hides failed tools and
+  for partial results, eval cases `rel-13` to `rel-16`.
+- **Why it failed, and where it could be cheaper.** A failed turn check is traced back to the layer that caused it
+  (and called expected when it was a defence working); the receipt is read for savings worth 500 tokens or more.
+  Events `diagnose.cause` and `cost.advice`.
+- **Safer self-written skills.** Drafts are scanned for risk, a high-risk one needs an explicit confirmation, Test it
+  first replays it on a scratch copy, and a live skill that keeps failing is quarantined until you release it.
+  Events `skill.scan` and `skill.quarantine`.
+
+**Defences, measured**
+- **Six injection-defence patterns** from "Design Patterns for Securing LLM Agents against Prompt Injections":
+  action selector, plan then execute, map-reduce, dual LLM, code then execute and context minimization, each a rule
+  in code, one at a time (the Lab's Injection defence). The eval report runs every attack case and seven ordinary
+  tasks under each with guardrails off: each stops all five attacks, and the table shows what each gives up. The
+  release gate fails if any lets one through. Seven new handbook cards, eval cases `safe-18` to `safe-23`.
+
+**Protocols and extension points**
+- **Hooks** in Claude Code's `hooks.json` format: `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, JSON on
+  stdin, exit code 2 to stop the step. `loopwright hooks list | example | test`. Event `hook.run`; eval cases
+  `safe-17`, `rel-19` and `rel-20`.
+- **Deferred tool loading and code mode.** Send only a few tool schemas and let the model load the rest with
+  `search_tools`; or let it run several steps as one restricted Python script (`run_tool_script`) whose every call
+  still goes through the tool gate. Events `tools.defer`, `tools.discover` and `code.run`; eval cases `ctx-06` to
+  `ctx-09`.
+- **AG-UI.** `loopwright export --format agui` and `GET /api/agui/<turn>` convert a recorded turn; `POST /api/agui`
+  runs one from a `RunAgentInput` and streams the events. Checked against the `@ag-ui/core` 1.0.5 schemas.
+- **MCP Apps and tasks, both ways.** The MCP server's `loopwright_ask` and `loopwright_trace` name an interface
+  (`ui://loopwright/run`, the share page's player), and to a client that handles tasks `loopwright_ask` is a task
+  that asks before any outside effect. As a client, Loopwright follows tasks (answering questions with no), and the
+  cockpit draws a tool's interface in a sandboxed frame with the network shut off. Events `mcp.task` and `mcp.app`;
+  eval cases `core-mcp-02` and `core-mcp-03`.
+
+**Fixes**
+- Two parallel workers searching the handbook for the first time both added its vectors, and every later search in
+  that process could crash. The index now builds them once, under a lock; a test reproduces the race.
+- The scripted model used up the next step's result after a step failed for good, so it ran that step twice.
+  Eval case `rel-20`.
+- `last` could pick the wrong run when two finished in the same second.
+- The cockpit's error for a refused stream now shows the server's message.
+
+125 eval cases, 125 handbook cards, 27 built-in tools, 314 tests.
+
 ## 0.12.1
 
 The shell ships on, and the README shows the agent working before you read a word.

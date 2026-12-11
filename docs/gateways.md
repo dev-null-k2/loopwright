@@ -78,6 +78,15 @@ Every delivery is signed by Meta with the app secret (`X-Hub-Signature-256`). Th
 drops anything that does not match. That check is the only thing between a public URL and your agent, so the
 gateway refuses to start without the secret.
 
+## AG-UI, for agent front ends
+
+Apps built on the AG-UI protocol send a `RunAgentInput` and read a stream of typed events. `POST /api/agui` on the
+cockpit's server is that door: the newest user message is the turn's message, `threadId` its session, and the turn
+streams back as AG-UI server-sent events (steps, reasoning, tool calls and results, sub-agents, text as it is
+written, every Loopwright step as a `CUSTOM` event) ending in `RUN_FINISHED` or `RUN_ERROR`. Outside effects are
+declined, since AG-UI's interrupts are not implemented here, unless the app sends
+`forwardedProps.loopwright.approvals = "approve"` ([`agui.py`](../loopwright/agui.py)).
+
 ## What is and is not tested
 
 Each gateway's protocol handling is tested against a stand-in for the service: a fake Bot API for Telegram, a

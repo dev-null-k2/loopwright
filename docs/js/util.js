@@ -19,11 +19,18 @@ export function h(tag, attrs = {}, ...children) {
 
 export const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-// Just enough Markdown for replies: bold, inline code, and nothing that can inject markup.
+// Just enough Markdown for replies: bold, inline code, fenced code blocks, and nothing that can inject markup.
 export function lightMarkdown(text) {
-  return escapeHTML(text)
+  // fenced blocks first, set aside so nothing inside them is read as bold or inline code
+  const blocks = [];
+  const fenced = escapeHTML(text).replace(/```[\w+-]*[^\S\n]*\n?([\s\S]*?)\n?```/g, (_, code) => {
+    blocks.push(`<pre class="code"><code>${code}</code></pre>`);
+    return `\u0000${blocks.length - 1}\u0000`;
+  });
+  return fenced
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>");
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\n*\u0000(\d+)\u0000\n*/g, (_, i) => blocks[Number(i)]);
 }
 
 export const pretty = (value) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));

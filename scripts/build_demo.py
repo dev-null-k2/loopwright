@@ -45,6 +45,8 @@ MAIN_PROMPTS = [
     "Remember that I live in Austin",
     "From now on, keep answers short",
     "What's 18% of 2450, and save that as a note",
+    "run python: [n * n for n in range(1, 8)]",
+    "Analyse sales.csv by region",
     "What is a harness?",
     "Explain prompt injection",
     "Compare BM25 and embeddings",
@@ -64,6 +66,7 @@ BROWSER_PROMPTS = [
     "Use the browser: open demo://site, follow the Pricing link and tell me what the Team plan costs",
     "In the browser, open demo://site and search for offline search",
 ]
+SALES = "region,amount\nnorth,120\nsouth,340\neast,95\nnorth,60\nwest,210\nsouth,80\n"
 COMPARE = ["scripted", "scripted+pattern=plan", "scripted+guardrails=false"]
 # The runs the cockpit's tour replays (web/js/tour.js names the same three). Written to loopwright/web/tour.json, so
 # an installed cockpit can give the tour with no server work and nothing touching the user's memory.
@@ -108,6 +111,8 @@ def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="loopwright-demo-"))
     app = App(work / "main")
     app.agent.now = lambda: NOW
+    (app.home / "workspace").mkdir(parents=True, exist_ok=True)       # the file "Analyse sales.csv by region" reads
+    (app.home / "workspace" / "sales.csv").write_text(SALES, encoding="utf-8")
     prompts = MAIN_PROMPTS + (BROWSER_PROMPTS if find_chrome() else [])
     runs = [record(app.agent, prompt, "demo", {}, main=True, lesson=None) for prompt in prompts]
 
@@ -159,10 +164,10 @@ def main() -> None:
             event["data"].pop("prompt", None)
         compare_traces[f"{path.parent.name}/{path.stem}"] = trace
 
-    shots = DOCS / "demo" / "shots"                # what the browser showed at each step
+    shots = DOCS / "demo" / "shots"                # what the browser showed at each step, and the workbench's charts
     shutil.rmtree(shots, ignore_errors=True)
     shots.mkdir(parents=True)
-    for image in work.glob("*/traces/shots/*.jpg"):
+    for image in [*work.glob("*/traces/shots/*.jpg"), *work.glob("*/traces/shots/*.png")]:
         shutil.copyfile(image, shots / image.name)
 
     # every file a handbook card points at, and every file a recorded step was made by (its event.code line)
@@ -202,7 +207,7 @@ def main() -> None:
     print(f"in-browser package: {size / 1e6:.2f} MB -> docs/py/loopwright.zip")
     shutil.rmtree(work, ignore_errors=True)
     print(f"{len(runs)} recorded runs, {len(eval_traces)} eval traces, {len(compare_traces)} comparison traces, "
-          f"{len(list(shots.glob('*.jpg')))} browser screenshots, {out.stat().st_size / 1e6:.1f} MB -> {out}")
+          f"{len(list(shots.glob('*.jpg')))} browser screenshots, {len(list(shots.glob('*.png')))} chart(s), {out.stat().st_size / 1e6:.1f} MB -> {out}")
 
 
 if __name__ == "__main__":

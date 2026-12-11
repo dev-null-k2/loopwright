@@ -239,6 +239,15 @@ export const api = {
   saveIdentity(text) { return post("api/identity", { text, space: this.space }); },
   toggleTool(name, enabled) { return post("api/tools/toggle", { name, enabled, space: this.space }); },
   addMcp(server) { return post("api/mcp", { ...server, space: this.space }); },
+  // the workspace: the files the agent works on, a file you attach, undoing a turn's file changes
+  workspace() { return demo ? { files: [], folder: "" } : getJSON(`api/workspace${this.q()}`); },
+  async upload(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return post("api/workspace/upload", { name: file.name, base64: btoa(text), space: this.space });
+  },
+  undo(turnId) { return post(`api/undo/${encodeURIComponent(turnId)}`, { space: this.space }); },
   mcpApp(server, uri) { return getJSON(`api/mcp/app?server=${encodeURIComponent(server)}&uri=${encodeURIComponent(uri)}${this.q() ? `&space=${this.space}` : ""}`); },
   removeMcp(name) { return getJSON(`api/mcp/${name}${this.q()}`, { method: "DELETE" }); },
   async evalReport() { return demo ? demo.evals : (await getJSON("api/evals/report")).report; },
@@ -285,7 +294,7 @@ export const api = {
     return result || { ok: false, reply: "The connection closed before the fork finished.", receipt: {}, checks: [] };
   },
 
-  approve: (call_id, approved) => post("api/approve", { call_id, approved }),
+  approve: (call_id, approved, remember = false) => post("api/approve", { call_id, approved, remember }),
   deleteFact(id) { return getJSON(`api/memory/facts/${id}${this.q()}`, { method: "DELETE" }); },
   resetMemory() { return post("api/memory/reset", { confirm: "reset", space: this.space }); },
 

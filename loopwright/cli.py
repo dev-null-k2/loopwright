@@ -261,6 +261,31 @@ def cmd_resume(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def cmd_fork(args: argparse.Namespace) -> int:
+    from loopwright import fork
+    from loopwright.share import find
+    home = home_dir()
+    try:
+        trace = read_trace(find(home, args.turn_id))
+        found = fork.rounds(trace)
+        if args.at is None:                     # no round given: list them
+            fork.state_at(trace, found[0]["step"] if found else 1)       # an imported run, or one with no rounds, says why
+            print(f"{trace['turn']['turn_id']}: {trace['turn'].get('message', '')[:80]}")
+            for r in found:
+                after = f" (after {r['result_before']} returned)" if r["result_before"] else ""
+                print(f"  round {r['step']}{after}: {r['title']}")
+            print("\nFork one: loopwright fork <turn> --at N, with --message, --result, --note or --set key=value")
+            return 0
+        result = fork.run(home, args.turn_id, args.at, message=args.message, result=args.result, note=args.note,
+                          overrides=fork.settings(args.set or []), sinks=[lambda e: print(format_step(e))],
+                          approver=_ask_approval)
+    except (fork.ForkError, FileNotFoundError) as exc:
+        print(exc)
+        return 1
+    print(f"\n{result.reply}\n\nThe fork's trace: {result.turn_id} (loopwright replay {result.turn_id}). Nothing it did was real.")
+    return 0 if result.ok else 1
+
+
 def _retrieval_table(rows: list[dict[str, Any]]) -> str:
     """recall@1 / recall@3 per embedder and ranker, on both question sets."""
     lines = [f"{'embedder':<30}{'ranker':<18}{'first set @1 / @3':>20}{'held-out @1 / @3':>20}"]
@@ -1244,6 +1269,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("words", nargs="+")
     p.add_argument("--limit", type=int, default=8)
     p.set_defaults(fn=cmd_search)
+
+    p = sub.add_parser("fork", help="re-run a recorded turn from any round with one thing changed, in a scratch copy")
+    p.add_argument("turn_id", nargs="?", default="last")
+    p.add_argument("--at", type=int, help="the round to start from (without it, the rounds are listed)")
+    p.add_argument("--message", help="your message, changed")
+    p.add_argument("--result", help="the result of the tool that ran just before this round, changed (text or JSON)")
+    p.add_argument("--note", help="an instruction added to the prompt")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE", help="a setting changed: provider, model, pattern, ...")
+    p.set_defaults(fn=cmd_fork)
 
     p = sub.add_parser("hooks", help="your hooks: commands run before and after tools, on each message, and at the end")
     p.add_argument("action", nargs="?", default="list", choices=["list", "example", "test"])

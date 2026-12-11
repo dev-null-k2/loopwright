@@ -121,6 +121,7 @@ class _Turn:
     hooks: Hooks | None = None         # your commands from hooks.json (loopwright/hooks.py)
     hook_context: str = ""             # what a UserPromptSubmit hook printed, added to the prompt
     held: bool = False                 # a UserPromptSubmit hook stopped the message: no loop, nothing saved
+    fork: dict[str, Any] | None = None  # set when this run is a fork of a recorded turn (loopwright/fork.py)
 
 
 class Agent:
@@ -178,21 +179,34 @@ class Agent:
         return self._finish(t)      # steps 13-15
 
     def resume(self, turn_id: str, options: Options | None = None, sinks: list[Sink] | None = None,
-               approver: Approver | None = None, live: list[Live] | None = None) -> TurnResult:
-        """Continue a turn that died mid-loop, from its last checkpoint."""
+               approver: Approver | None = None, live: list[Live] | None = None,
+               fork: dict[str, Any] | None = None) -> TurnResult:
+        """Continue a turn that died mid-loop, from its last checkpoint. With `fork`, the checkpoint is a round of a
+        recorded turn with something changed (loopwright/fork.py), and this run is the experiment."""
         saved = self.store.last_checkpoint(turn_id)
         if saved is None:
             raise ValueError(f"no checkpoint for turn {turn_id}")
         step, state = saved
         t = self._begin(state["message"], state["session"], options or Options.from_dict(state["options"]),
                         sinks, approver, turn_id, live)
-        t.system, t.messages, t.resumed_from = state["system"], state["messages"], step
-        t.rec.emit("checkpoint.resume", "checkpoint", f"Resumed from the checkpoint after round {step}",
-                   "Durable execution. The loop's state was saved after every round, so a turn that died "
-                   "(a crash, a deploy, a provider outage) picks up where it stopped instead of starting over. "
-                   "Tool calls that already ran are not run again: their results are in the saved conversation, "
-                   "and the idempotency keys in the tool gate catch any that slip through.",
-                   src="user", data={"turn_id": turn_id, "step": step, "messages": len(t.messages)})
+        t.system, t.messages, t.resumed_from, t.fork = state["system"], state["messages"], step, fork
+        t.tools.cited.update(self._cited(t.messages))      # passages read before the checkpoint may still be cited
+        if fork:
+            changed = "; ".join(c["what"] for c in fork["changes"]) or "nothing (a straight re-run)"
+            t.rec.emit("fork.start", "checkpoint", f"Fork of {fork['from']} from round {fork['step']}: changed {changed}",
+                       "Everything before this round is exactly as it was recorded: the prompt, the memory that was "
+                       "retrieved, every earlier tool result. Only what is named here was changed, so any difference in "
+                       "what follows comes from that change (or from the model not being deterministic, which a "
+                       "re-run with no change shows). It runs in a scratch copy of your state, so nothing it does is real.",
+                       src="user", status="warn" if fork["changes"] else "ok",
+                       data={**fork, "messages": len(t.messages)})
+        else:
+            t.rec.emit("checkpoint.resume", "checkpoint", f"Resumed from the checkpoint after round {step}",
+                       "Durable execution. The loop's state was saved after every round, so a turn that died "
+                       "(a crash, a deploy, a provider outage) picks up where it stopped instead of starting over. "
+                       "Tool calls that already ran are not run again: their results are in the saved conversation, "
+                       "and the idempotency keys in the tool gate catch any that slip through.",
+                       src="user", data={"turn_id": turn_id, "step": step, "messages": len(t.messages)})
         try:
             self._run_loop(t)
             self._review(t)
@@ -200,6 +214,8 @@ class Agent:
             self._guard_reply(t)
         except ModelError as exc:
             self._fail(t, exc)
+        except Exception as exc:    # as in run_turn: a bug still ends in a reply and a trace
+            self._fail(t, exc, bug=True)
         return self._finish(t)
 
     # ================================================================ the steps
@@ -571,7 +587,7 @@ class Agent:
         # 12 ---- reply
         rec.emit("reply.send", "reply", "Reply sent", "The answer leaves through the gateway it came in by.",
                  src="guard_out", status="ok" if t.ok else "error", data={"reply": t.reply})
-        if t.ok and not t.held:
+        if t.ok and not t.held and not t.fork:      # a fork is an experiment: nothing it says is kept or learned from
             # 13 ---- save the exchange
             self.store.add_message(t.session, "user", t.message, rec.turn_id)
             self.store.add_message(t.session, "assistant", t.reply, rec.turn_id)
@@ -658,7 +674,8 @@ class Agent:
                   "started": dt.datetime.now().isoformat(timespec="seconds"),
                   "provider": rcpt["provider"] or t.gateway.primary.name, "model": rcpt["model"] or t.gateway.primary.model,
                   "options": t.options.to_dict()}
-        footer = {"reply": t.reply, "ok": t.ok, "receipt": rcpt, "checks": checks}
+        footer = {"reply": t.reply, "ok": t.ok, "receipt": rcpt, "checks": checks,
+                  "conversation": t.messages}      # as it stood at the end: with each call's copies, any round can be rebuilt
         path = write_trace(self.home, header, rec.events, footer)
         if os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
             from loopwright import otel
@@ -666,6 +683,22 @@ class Agent:
         return TurnResult(rec.turn_id, t.reply, t.ok, list(rec.events), rcpt, checks, list(t.state.log), str(path))
 
     # ================================================================ helpers
+    @staticmethod
+    def _cited(messages: list[Message]) -> set[str]:
+        """Handbook passages already in the conversation (a resumed or forked turn read them before its checkpoint)."""
+        out: set[str] = set()
+        for m in messages:
+            if m.get("role") != "tool":
+                continue
+            try:
+                data = json.loads(str(m.get("content", "")))
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict):
+                out.update(str(p.get("term", "")).lower() for p in data.get("passages", []) if isinstance(p, dict))
+                out.update(str(c).lower() for c in data.get("cited", []) if isinstance(c, str))
+        return out - {""}
+
     @staticmethod
     def _loaded(rec: Recorder, state: TurnState, names: list[str]) -> None:
         new = [n for n in names if n in state.deferred and n not in state.loaded]

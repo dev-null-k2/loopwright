@@ -517,6 +517,8 @@ function trailRows(events) {
     else if (e.kind === "guard.grounding" && e.status === "warn") add("guard", "warn", "Not backed by any tool", (d.findings || []).map((f) => `${f.kind}: ${f.text}`).join("; "));
     else if (e.kind === "tools.discover") add("tool", "", "Loaded on request", (d.loaded || []).join(", "));
     else if (e.kind === "code.run") add("tool", e.status === "error" ? "bad" : "", "Ran a tool script", e.status === "error" ? d.error : `${d.tool_calls.length} call(s) inside: ${d.tool_calls.join(", ")}; printed ${d.printed.length} line(s)`);
+    else if (e.kind === "fork.start") add("context", "warn", `Forked from round ${d.step}`,
+      (d.changes || []).map((c) => `${c.what}: ${typeof c.after === "string" ? c.after : JSON.stringify(c.after)}`.slice(0, 140)).join("; ") || "nothing changed: a straight re-run");
     else if (e.kind === "hook.run" && e.status === "warn") add("guard", "bad", `Your ${d.event} hook failed`, `${d.stderr || `exit ${d.exit_code}`}; the turn carried on`);
     else if (e.kind === "hook.run" && e.status === "blocked" && d.event !== "PreToolUse")
       add("guard", "warn", { UserPromptSubmit: "Your hook stopped the message", PostToolUse: "Your hook added feedback", Stop: "Your hook said: not done yet" }[d.event], d.reason);
@@ -748,7 +750,7 @@ function approvalCard(event, m) {
 }
 
 // Run one turn. `quiet` turns skip the board (used for a lesson's setup prompts).
-async function send(text, { options = {}, quiet = false, inSession = null, lesson = null, recorded = null } = {}) {
+async function send(text, { options = {}, quiet = false, inSession = null, lesson = null, recorded = null, fork = null, approvals = null } = {}) {
   const message = (text ?? $("chat-input").value).trim();
   if (!message || (busy && !quiet)) return null;
   if (!quiet) { busy = true; $("send").disabled = true; $("chat-input").value = ""; location.hash = "#cockpit"; }
@@ -769,7 +771,7 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
     m.events.push(event);
     if (quiet) return;
     player.push(event);
-    if (event.kind === "human.request" && turnOptions.approvals === "ask" && !api.static && !api.inBrowser && !recorded) {
+    if (event.kind === "human.request" && (fork ? approvals : turnOptions.approvals) === "ask" && !api.static && !api.inBrowser && !recorded) {
       player.seekToSeq(event.seq);              // jump the board to the step that is waiting on you
       approvalCard(event, m);
     }
@@ -778,11 +780,13 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
     if (recorded) {                             // a recording (the tour): the same path, with no server and no turn
       for (const event of recorded.events) onEvent(event);
       m.result = { ...recorded.end, turn_id: "", recorded: true };
+    } else if (fork) {                          // the same path again: a fork streams its steps like any turn
+      m.result = await api.fork(fork, onEvent, (msg) => onDelta(m, msg));
     } else {
       m.result = await api.chat(message, inSession || session, turnOptions, onEvent, lesson, quiet ? null : (msg) => onDelta(m, msg));
     }
   } catch (error) {
-    m.result = { ok: false, reply: `Could not reach the server: ${error.message}`, receipt: {}, checks: [] };
+    m.result = { ok: false, reply: error.status ? error.message : `Could not reach the server: ${error.message}`, receipt: {}, checks: [] };
   }
   if (quiet) { reveal(m); return m; }
   player.finish();
@@ -792,6 +796,26 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
   $("send").disabled = false;
   if (api.space === "main" && !recorded) loadHistory();
   return m;
+}
+
+// ------------------------------------------------------------------ fork: a recorded turn, again from one round, one thing changed
+function forkableTurn(meta) {
+  if (api.static || busy) return "";
+  const result = meta.owner?.result || meta.turn?.result;
+  return meta.turn_id || (result && !result.recorded ? result.turn_id || "" : "");
+}
+
+function runFork(turnId, state, event, edits) {
+  const step = event.data.iteration;
+  const first = state.events.find((e) => e.kind === "gateway.receive" || e.kind === "fork.start");
+  const approvals = first?.data?.options?.approvals || first?.data?.approvals || "ask";
+  const changed = [edits.message != null && "your message", edits.result != null && "the tool result", edits.note && "an instruction",
+                   edits.useModel && "the model"].filter(Boolean);
+  const [provider, model] = $("provider").value.split("|");
+  send(`Fork from round ${step}: ${changed.length ? `${changed.join(", ")} changed` : "nothing changed, a straight re-run"}`, {
+    fork: { turn_id: turnId, step, message: edits.message, result: edits.result, note: edits.note,
+            set: edits.useModel ? { provider, model: model || "" } : {} },
+    approvals });
 }
 
 function tryPrompt(prompt) { leaveClassroom(); setLeftMode("chat"); location.hash = "#cockpit"; send(prompt); }
@@ -914,7 +938,8 @@ function onPlayerChange(state) {
   if ($("board").hidden) runview.show(state);
   else board.show(state.events, state.index, { animate: state.animate, speed: state.speed });
   followLesson(state);
-  renderInspector($("inspector"), state, book, { openConcept, openSource });
+  const forkable = forkableTurn(state.meta);
+  renderInspector($("inspector"), state, book, { openConcept, openSource, fork: forkable ? (event, edits) => runFork(forkable, state, event, edits) : null });
   drawStrip(state);
   drawTimeline(state);
   const e = state.current;

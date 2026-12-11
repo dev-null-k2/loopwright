@@ -659,7 +659,8 @@ export function createActivity(actions) {
       runs.length ? h("table", { class: "grid" },
         h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Message"), h("th", {}, "Model"), h("th", { class: "n" }, "Steps"), h("th", { class: "n" }, "Tokens"), h("th", {}, ""))),
         h("tbody", {}, runs.map((r) => h("tr", { class: "clickable", onclick: () => actions.replayRun(r.turn_id) },
-          h("td", { class: "hint" }, r.started.replace("T", " ")), h("td", {}, r.message, r.imported ? h("span", { class: "tag" }, IMPORTED[r.imported] || r.imported) : null),
+          h("td", { class: "hint" }, r.started.replace("T", " ")), h("td", {}, r.message, r.imported ? h("span", { class: "tag" }, IMPORTED[r.imported] || r.imported) : null,
+            r.forked_from ? h("span", { class: "tag", title: `a fork of ${r.forked_from}` }, `fork, round ${r.fork_step}`) : null),
           h("td", { class: "hint" }, r.model),
           h("td", { class: "n" }, r.steps), h("td", { class: "n" }, fmt(r.tokens)), h("td", { class: r.ok ? "pass" : "fail" }, r.ok ? "" : "failed"))))) :
         h("p", { class: "note" }, "No runs yet. Send a message in the cockpit."),

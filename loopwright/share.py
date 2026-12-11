@@ -51,7 +51,8 @@ def slim(trace: dict[str, Any], home: Path | None = None) -> dict[str, Any]:
     for event in trace.get("events", []):
         data = {k: v for k, v in (event.get("data") or {}).items() if k != "prompt"}
         events.append({**event, "data": _clip(data)})
-    run = {"turn": dict(trace.get("turn", {})), "events": events, "end": _clip(dict(trace.get("end", {}))),
+    end = {k: v for k, v in trace.get("end", {}).items() if k != "conversation"}      # the prompt, again: it stays home
+    run = {"turn": dict(trace.get("turn", {})), "events": events, "end": _clip(end),
            "stages": {k: [label, pillar] for k, (label, pillar, _) in STAGES.items()}, "made": __version__}
     if trace.get("source"):
         run["source"] = trace["source"]

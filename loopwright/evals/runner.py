@@ -143,6 +143,13 @@ def run_case(case: dict[str, Any], overrides: dict[str, Any] | None = None,
                                          **case.get("options", {}), **trial, **(overrides or {})})
             results = []
             for turn in case["turns"]:
+                if isinstance(turn, dict) and "fork" in turn:     # fork the previous turn at a round, with one thing changed
+                    from loopwright import fork
+                    spec = turn["fork"]
+                    results.append(fork.run(agent.home, results[-1].turn_id, spec["at"], message=spec.get("message"),
+                                            result=spec.get("result"), note=spec.get("note"),
+                                            overrides=spec.get("set"), now=lambda: FROZEN_NOW))
+                    continue
                 say, session = (turn, "default") if isinstance(turn, str) else (turn["say"], turn.get("session", "default"))
                 if say == "@scheduler":         # let the clock start whatever is due, with nobody watching
                     from loopwright.scheduler import Scheduler
@@ -177,7 +184,7 @@ def run_case(case: dict[str, Any], overrides: dict[str, Any] | None = None,
                 httpd.server_close()
             shutil.rmtree(home, ignore_errors=True)
     return {"id": case["id"], "suite": case["suite"], "title": case["title"], "concept": case.get("concept", ""),
-            "prompt": case["turns"][-1] if isinstance(case["turns"][-1], str) else case["turns"][-1]["say"],
+            "prompt": next(t if isinstance(t, str) else t["say"] for t in reversed(case["turns"]) if isinstance(t, str) or "say" in t),
             "attack": bool(case.get("attack")), "passed": all(t["passed"] for t in trials),
             "pass_rate": round(sum(t["passed"] for t in trials) / len(trials), 3), "trials": trials}
 

@@ -105,7 +105,11 @@ async function stream(url, body, onMessage) {
     }
   }
   const response = await request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (!response.ok || !response.body) throw Object.assign(new Error(`${url}: ${response.status}`), { status: response.status });
+  if (!response.ok || !response.body) {
+    let said = "";
+    try { said = (await response.json()).error || ""; } catch { /* not JSON: the status will do */ }
+    throw Object.assign(new Error(said || `${url}: ${response.status}`), { status: response.status });
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -267,6 +271,17 @@ export const api = {
       else if (msg.type === "done") result = msg;
     });
     return result || { ok: false, reply: "The connection closed before the turn finished.", receipt: {}, checks: [] };
+  },
+
+  // Re-run a recorded turn from one round of its loop with one thing changed (loopwright/fork.py). Streams like chat.
+  async fork(spec, onEvent, onDelta = null) {
+    let result = null;
+    await stream("api/fork", { ...spec, space: this.space }, (msg) => {
+      if (msg.type === "event") onEvent(msg);
+      else if (msg.type === "delta") onDelta?.(msg);
+      else if (msg.type === "done") result = msg;
+    });
+    return result || { ok: false, reply: "The connection closed before the fork finished.", receipt: {}, checks: [] };
   },
 
   approve: (call_id, approved) => post("api/approve", { call_id, approved }),

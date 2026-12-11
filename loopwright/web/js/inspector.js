@@ -49,7 +49,31 @@ function budget(data) {
   ];
 }
 
-function modelCall(data, event, events) {
+// Fork: change one thing this round read (your message, the last tool result, one more instruction, the model) and run
+// the loop again from here. Everything before the round is kept exactly as recorded.
+function forkBox(data, event, actions) {
+  const msgs = data.prompt.messages || [];
+  const mine = [...msgs].reverse().find((m) => m.role === "user" && !/^\[(critic|hook)\]/.test(String(m.content || "")));
+  const last = msgs.at(-1);
+  const tool = last && last.role === "tool" ? last : null;
+  const message = h("textarea", { rows: 2, "aria-label": "Your message" }, mine?.content || "");
+  const result = tool ? h("textarea", { rows: 5, "aria-label": `What ${tool.name} returned` }, String(tool.content)) : null;
+  const note = h("textarea", { rows: 2, "aria-label": "An instruction to add", placeholder: "Optional: one more instruction for the model" });
+  const model = h("input", { type: "checkbox" });
+  const go = () => actions.fork(event, {
+    message: mine && message.value !== mine.content ? message.value : null,
+    result: tool && result.value !== String(tool.content) ? result.value : null,
+    note: note.value.trim() || null, useModel: model.checked });
+  return h("details", { class: "raw fork" }, h("summary", {}, `Fork from round ${data.iteration}: change one thing, run it again`),
+    h("p", { class: "hint" }, "Everything before this round stays exactly as it was recorded. Change what you want to test and the loop runs again from here, in a scratch copy of your state: it books, sends and remembers nothing real. Change nothing to see how much the model varies on its own."),
+    h("label", {}, "Your message", message),
+    tool ? h("label", {}, `What ${tool.name} returned, just before this round`, result) : null,
+    h("label", {}, "Add an instruction", note),
+    h("label", { class: "check" }, model, " Use the model picked at the top, not the recorded one"),
+    h("button", { class: "primary", onclick: go }, "Run the fork"));
+}
+
+function modelCall(data, event, events, actions) {
   const out = [h("dl", { class: "kv" },
     h("dt", {}, "Model"), h("dd", {}, `${data.provider}: ${data.model}`),
     h("dt", {}, "Purpose"), h("dd", {}, data.purpose),
@@ -64,6 +88,7 @@ function modelCall(data, event, events) {
   if (calls.length > 1) out.push(h("h3", {}, "How the prompt grew"), tokenGrowth(calls, calls.indexOf(event)));
   const diff = promptDiff(event, events);
   if (diff) out.push(h("h3", {}, "What changed since the last call"), diff);
+  if (actions?.fork && event.span === "main" && data.purpose === "loop" && data.prompt) out.push(forkBox(data, event, actions));
   if (data.prompt) {
     out.push(h("details", { class: "raw" }, h("summary", {}, `The exact prompt it was sent (${data.prompt.message_count} message(s), ${data.prompt.tools.length} tool(s))`),
       h("h3", {}, "System prompt"), h("pre", { class: "data" }, data.prompt.system),
@@ -110,10 +135,10 @@ function memoryBody(event, d) {
   return null;
 }
 
-function body(event, events = []) {
+function body(event, events = [], actions = null) {
   const d = event.data || {};
   if (event.kind === "context.build") return [h("h3", {}, `Where the ${fmt(d.total)} tokens went (budget ${fmt(d.budget)})`), ...budget(d)];
-  if (event.kind === "model.call") return modelCall(d, event, events);
+  if (event.kind === "model.call") return modelCall(d, event, events, actions);
   const memory = memoryBody(event, d);
   if (memory) return [...memory.filter(Boolean), raw(event, d)];
   if (event.kind === "browser.action") {
@@ -223,7 +248,7 @@ export function renderInspector(container, state, book, actions) {
       h("div", { class: "links" },
         h("button", { class: "linkish", onclick: () => actions.openConcept(concept.id) }, "Read the full card"),
         h("button", { class: "linkish", onclick: () => actions.openSource(concept.file) }, concept.file))) : null,
-    ...body(event, state.events));
+    ...body(event, state.events, actions));
   container.scrollTop = 0;
 }
 

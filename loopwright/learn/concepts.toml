@@ -1873,3 +1873,19 @@ file = "loopwright/hooks.py"
 try = "Book a meeting with Sam tomorrow at 10"
 question = "How would you let a team enforce its own rules on a coding agent without editing the agent?"
 answer = "Lifecycle hooks: commands the harness runs before and after each tool call, when a prompt arrives and when the agent wants to stop, with the event as JSON on stdin. An exit code or a small JSON answer blocks the step and gives the model a reason, so the policy is deterministic and lives in the team's repo, not in a prompt. I keep three limits: a hook's allow cannot lift a safety refusal, a Stop hook can extend the turn only a bounded number of times, and a failing hook is recorded and skipped so one bad script cannot take the agent down."
+
+[[concept]]
+id = "fork"
+term = "Forking a run"
+aliases = ["fork", "rewind", "time travel", "time-travel debugging", "replay from a step", "what if", "counterfactual run"]
+pillar = "reliability"
+node = "checkpoint"
+kinds = ["fork.start"]
+one_liner = "Re-run a recorded turn from any round of its loop with one thing changed, to see what that one thing does."
+explain = "Pick a round of a recorded turn and change one thing: your message, the result of the tool that ran just before it, an instruction added to the prompt, or a setting such as the model. Everything before that round is rebuilt exactly as it was recorded (the trace keeps the conversation, and every model call keeps a copy of the newest messages it read), and the loop resumes from there, as it does after a crash. The fork runs in a scratch copy of your state, so it books, sends and remembers nothing real, and its trace is kept beside the original, marked as a fork of it. Without a change it is a straight re-run, which shows how much the model varies on its own."
+why = "When an agent goes wrong at step 6, re-running the whole request changes steps 1 to 5 too, and the bug may not come back. Holding everything before the step fixed and changing one input is how you find out what actually caused a behaviour, and whether a fix (a better tool error, a stronger model, one line of prompt) works."
+tradeoff = "A fork is exact up to the chosen round and only as deterministic as the model after it. The scratch copy is of your state now, not as it was when the turn ran, so a tool run again in the fork can see newer data. And tools that reach other systems (plugins, MCP servers) are left out of forks, so a turn that relied on one cannot be forked past it."
+file = "loopwright/fork.py"
+try = "Book a meeting with Sam tomorrow at 10 and then what's on my calendar tomorrow?"
+question = "An agent made a bad decision halfway through a long run. How do you debug it?"
+answer = "Replay to that step and fork. The trace has to hold the exact state each model call saw, the prompt and every message, so I can rebuild the moment before the bad decision and resume the loop from there with one change: the tool result it misread, a clarified instruction, a different model. Running it a few times unchanged first tells me how much is plain sampling noise. The fork runs against a sandboxed copy of state so it cannot repeat real side effects, and each fork's trace is kept next to the original so the difference is visible step by step."

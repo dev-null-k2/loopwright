@@ -631,7 +631,11 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             if path.startswith("/api/runs/"):
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
-                return self._json(read_trace(file)) if file.is_file() else self._json({"error": "no such run"}, 404)
+                if not file.is_file():
+                    return self._json({"error": "no such run"}, 404)
+                trace = read_trace(file)
+                trace["end"].pop("conversation", None)      # the model.call events already show each prompt; forks read it here
+                return self._json(trace)
             if path.startswith("/api/shots/"):
                 return self._shot(app, path.rsplit("/", 1)[1])
             if path.startswith("/api/otlp/"):
@@ -756,6 +760,8 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             app = root_app.use(str(body.get("space", "main")))
             if path == "/api/chat":
                 return self._chat(app, body)
+            if path == "/api/fork":
+                return self._fork(app, body)
             if path == "/api/classroom/reset":
                 root_app.reset_classroom()
                 return self._json({"ok": True})
@@ -1052,6 +1058,31 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 except Exception as exc:          # never leave the browser hanging on a half-open stream
                     send({"type": "done", "turn_id": "", "ok": False, "receipt": {}, "checks": [],
                           "reply": f"The harness itself raised {type(exc).__name__}: {exc}"})
+
+            self._stream(body, work)
+
+        def _fork(self, app: App, body: dict[str, Any]) -> None:
+            from loopwright import fork
+            turn, step = str(body.get("turn_id", "")), body.get("step")
+            if not turn or not isinstance(step, int):
+                return self._json({"error": "say which turn and which round to fork from"}, 400)
+            edits = {k: (str(body[k]) if body.get(k) is not None else None) for k in ("message", "result", "note")}
+            try:
+                fork.state_at(read_trace(share.find(app.home, turn)), step)       # refuse a bad fork before streaming
+                overrides = fork.settings([f"{k}={v}" for k, v in (body.get("set") or {}).items()])
+            except (fork.ForkError, FileNotFoundError) as exc:
+                return self._json({"error": str(exc)}, 400)
+
+            def work(send: Any) -> None:
+                try:
+                    result = fork.run(app.home, turn, step, **edits, overrides=overrides,
+                                      sinks=[lambda event: send({"type": "event", **event.to_json()})], live=[send],
+                                      approver=root_app.wait_for_approval)
+                    send({"type": "done", "turn_id": result.turn_id, "reply": result.reply, "ok": result.ok,
+                          "receipt": result.receipt, "checks": result.checks})
+                except Exception as exc:
+                    send({"type": "done", "turn_id": "", "ok": False, "receipt": {}, "checks": [],
+                          "reply": f"The fork could not run: {type(exc).__name__}: {exc}"})
 
             self._stream(body, work)
 

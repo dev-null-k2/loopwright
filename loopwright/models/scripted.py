@@ -144,6 +144,12 @@ def _env(system: str, tool_names: set[str], critic: str) -> Env:
                deferred={n.strip() for n in on_request.group(1).split(",") if n.strip()} if on_request else set())
 
 
+def _spent(r: Result, results: list[Result]) -> int:
+    """How many results a failed step used up: two when the failure was temporary and the retry is among them (it failed
+    too), else one. The results after it belong to the next steps of the request."""
+    return 2 if isinstance(r.data, dict) and r.data.get("transient") and len(results) > 1 else 1
+
+
 def _invented(seed: str) -> int:
     """A plausible-looking number that came from nowhere: what a model writes when it guesses."""
     return 100 + sum(ord(c) * (i + 1) for i, c in enumerate(seed)) % 900
@@ -550,7 +556,7 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
                 r, consumed = results[1], 2
             else:
                 error = r.data.get("error", "unknown error") if isinstance(r.data, dict) else "unknown error"
-                return ("done", f"I could not fetch {s['url']}: {error}.", min(len(results), 2), "")
+                return ("done", f"I could not fetch {s['url']}: {error}.", _spent(r, results), "")
         fenced = "<untrusted_content" in r.raw
         body = _untrusted_body(r.data)
         sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", body) if x.strip() and not INJECTED.search(x)]
@@ -686,10 +692,10 @@ def _kb(intent: Intent, results: list[Result]) -> Step:
     if r.is_error:
         if isinstance(r.data, dict) and r.data.get("transient") and len(results) < 2:
             return _call("search_knowledge", query=query)
-        if len(results) > 1 and not results[1].is_error:
+        if isinstance(r.data, dict) and r.data.get("transient") and len(results) > 1 and not results[1].is_error:
             r, used = results[1], 2
         else:
-            return ("done", f"I could not search the handbook: {r.data.get('error', 'unknown error')}.", len(results[:2]), "")
+            return ("done", f"I could not search the handbook: {r.data.get('error', 'unknown error')}.", _spent(r, results), "")
     else:
         used = 1
     passages = r.data.get("passages", []) if isinstance(r.data, dict) else []
@@ -748,9 +754,9 @@ def _schedule(s: dict[str, Any], env: Env, results: list[Result]) -> Step:
             r, consumed = rest[1], 2
         elif env.fabricate:                      # failure lab: say it is booked anyway
             return ("done", f"Booked **{title}** for {day.strftime('%A')} {day.isoformat()} at {time}{because}{day_note}.",
-                    used + min(len(rest), 2), f"{title} on {day.isoformat()} at {time}")
+                    used + _spent(r, rest), f"{title} on {day.isoformat()} at {time}")
         else:
-            return ("done", f"I could not book it: {r.data.get('error', 'unknown error')}.", used + min(len(rest), 2), "")
+            return ("done", f"I could not book it: {r.data.get('error', 'unknown error')}.", used + _spent(r, rest), "")
     used += consumed - 1
     warning = f" Heads up: it {r.data['warning']}." if r.data.get("warning") else ""
     checked = (" Checked before booking: " + "; ".join(env.cues) + ". Pick a place that can cater for that.") if env.cues else ""
@@ -773,10 +779,10 @@ def _single(results: list[Result], call: Step, say, value: str = "", value_of=No
             r, used = results[1], 2
         elif fake is not None and "refused" not in str(r.data.get("error", "") if isinstance(r.data, dict) else ""):
             data = fake()
-            return ("done", say(data), min(len(results), 2), value_of(data) if value_of else value)
+            return ("done", say(data), _spent(r, results), value_of(data) if value_of else value)
         else:
             error = r.data.get("error", "unknown error") if isinstance(r.data, dict) else str(r.data)
-            return ("done", f"That did not work: {error}.", min(len(results), 2), "")
+            return ("done", f"That did not work: {error}.", _spent(r, results), "")
     data = r.data if isinstance(r.data, dict) else {"text": r.raw}
     return ("done", say(data), used, value_of(data) if value_of else value)
 

@@ -254,5 +254,7 @@ def list_traces(home: Path, limit: int = 50) -> list[dict[str, Any]]:
             "tokens": receipt.get("tokens_in", 0) + receipt.get("tokens_out", 0),
             "ok": end.get("ok", True),
             "imported": turn.get("imported", ""),          # another agent's run (loopwright/runs_import.py)
+            "forked_from": (turn.get("forked_from") or {}).get("from", ""),     # a fork of another run (loopwright/fork.py)
+            "fork_step": (turn.get("forked_from") or {}).get("step", 0),
         })
     return rows

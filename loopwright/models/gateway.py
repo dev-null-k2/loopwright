@@ -115,6 +115,13 @@ class _Chaos:
         return self.inner.complete(*args, **kwargs)
 
 
+def _newest(messages: list[Message]) -> list[Message]:
+    """A copy (not a reference: the loop trims old tool results in place later) of the newest messages: the last 12, or
+    more when the newest batch of tool results is longer, so the trace holds exactly what this call read."""
+    last = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=len(messages))
+    return [dict(m) for m in messages[max(0, min(len(messages) - 12, last)):]]
+
+
 class ModelGateway:
     def __init__(self, options: Options, rec: Recorder, home=None, providers: list[Provider] | None = None):
         self.options, self.rec = options, rec
@@ -259,7 +266,7 @@ class ModelGateway:
             **row, "iteration": iteration, "stop_reason": response.stop_reason, "thought": response.thought,
             "text": response.text[:2000], **({"stream": stream} if stream else {}),
             "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.arguments} for c in response.tool_calls],
-            "prompt": {"system": system, "messages": messages[-12:], "tools": [t["name"] for t in tools],
+            "prompt": {"system": system, "messages": _newest(messages), "tools": [t["name"] for t in tools],
                        "message_count": len(messages)},
         })
         return response

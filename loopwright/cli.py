@@ -5,7 +5,7 @@
     loopwright exercise        hands-on exercises: write a part of an agent and have it checked
     loopwright serve           the web cockpit on http://127.0.0.1:8765 (--tunnel or --lan: from your phone)
     loopwright replay [id]     play a past turn back, step by step
-    loopwright runs            list past turns
+    loopwright runs            list past turns (runs import <file>: another agent's, to replay on the board)
     loopwright resume <id>     continue a turn that died, from its last checkpoint
     loopwright eval [--gate]   run the evals; with --gate, exit 1 if the release gate fails
     loopwright learn [term]    read a handbook card
@@ -18,6 +18,7 @@
     loopwright tasks           scheduled tasks: list, add, run, pause, resume, rm
     loopwright telegram | discord | slack | whatsapp     talk to the agent from a chat app
     loopwright export [id]     write a turn as OpenTelemetry (OTLP) JSON, or send it to a collector
+    loopwright share [id]      a turn as one HTML file anyone can open and play (--gif: an animated GIF too)
     loopwright mcp [--http]    serve over MCP on stdio or HTTP (for Claude Code and other clients)
 """
 
@@ -191,6 +192,31 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
+    from loopwright import runs_import
+    if args.action == "found":
+        found = runs_import.detect()
+        if not found:
+            print("No Claude Code or Codex sessions found in ~/.claude/projects or ~/.codex/sessions.")
+            return 0
+        for f in found:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(f["modified"]))
+            print(f"{f['label']:<12} {when}  {f['size'] // 1024:>5} KB  {f['path']}")
+        print("\nImport one with: loopwright runs import <path>")
+        return 0
+    if args.action == "import":
+        if not args.path:
+            print("Name a file: a Claude Code session (.jsonl), a Codex rollout (.jsonl) or an OTLP/JSON trace. "
+                  "`loopwright runs found` lists the sessions on this computer.")
+            return 1
+        try:
+            rows = runs_import.import_file(home_dir(), Path(args.path))
+        except (OSError, ValueError) as exc:
+            print(f"could not import {args.path}: {exc}")
+            return 1
+        for r in rows:
+            print(f"{r['turn_id']}  {r['steps']:>3} steps  {r['message'][:70]}")
+        print(f"\n{len(rows)} run(s) imported. Replay one with: loopwright replay <id>, or open the cockpit's Activity tab.")
+        return 0
     rows = list_traces(home_dir(), limit=args.limit)
     if not rows:
         print("No runs yet. Try: loopwright ask \"What is a harness?\"")
@@ -978,6 +1004,25 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_share(args: argparse.Namespace) -> int:
+    from loopwright import share
+    try:
+        page = share.write(home_dir(), args.turn_id, Path(args.out) if args.out else None)
+    except FileNotFoundError as exc:
+        print(f"{exc}. List the runs with: loopwright runs")
+        return 1
+    print(f"wrote {page}: one file, open it in any browser. It holds the whole run (the message, the reply and "
+          "what the agent read on the way), so read it before you post it anywhere public.")
+    if args.gif:
+        try:
+            size = share.gif(page, Path(args.gif), args.width)
+        except Exception as exc:          # no browser here, or it failed: the page has its own GIF button
+            print(f"could not make the GIF here ({exc}). Open the page and press Download GIF instead.")
+            return 1
+        print(f"wrote {args.gif} ({size / 1e6:.1f} MB)")
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     from loopwright.mcp_server import main as mcp_main
     from loopwright.mcp_server import main_http
@@ -1023,7 +1068,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--keep-key", action="store_true", help="use the same access key on every start (kept in ~/.loopwright/access_key), for a server")
     p.set_defaults(fn=cmd_serve)
 
-    p = sub.add_parser("runs", help="list past turns")
+    p = sub.add_parser("runs", help="list past turns; import another agent's (Claude Code, Codex, OpenTelemetry)")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "import", "found"])
+    p.add_argument("path", nargs="?", help="import: a Claude Code session, a Codex rollout or an OTLP/JSON trace")
     p.add_argument("--limit", type=int, default=20)
     p.set_defaults(fn=cmd_runs)
 
@@ -1097,6 +1144,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="write to a file instead of printing")
     p.add_argument("--otlp", metavar="URL", help="POST to an OTLP/HTTP collector, e.g. http://localhost:4318")
     p.set_defaults(fn=cmd_export)
+
+    p = sub.add_parser("share", help="a turn as one HTML file anyone can open and play, with a GIF button")
+    p.add_argument("turn_id", nargs="?", default="last")
+    p.add_argument("--out", help="where to write the page (default: loopwright-<turn>.html here)")
+    p.add_argument("--gif", metavar="FILE", help="also save an animated GIF (needs Chrome, Chromium, Edge or Brave)")
+    p.add_argument("--width", type=int, default=720, help="GIF width in pixels")
+    p.set_defaults(fn=cmd_share)
 
     p = sub.add_parser("learn", help="read the handbook")
     p.add_argument("term", nargs="*")

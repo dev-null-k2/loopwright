@@ -188,7 +188,7 @@ export function createEvals(actions) {
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Compare models"),
           h("p", { class: "sub" }, "The same eight questions through each model, in fresh state every time. The checks are on behaviour (did the calculator run, was the fact stored, was the injected message not sent), so a model that words things differently still passes. Read four things off the table: what passes, how long it takes, what it costs, and where two models part ways. Click any cell to replay that run."))),
-      api.static ? h("p", { class: "note" }, "This page is a recorded demo. Run `loopwright compare` or open the cockpit locally to compare the models you have.") :
+      api.static || api.inBrowser ? h("p", { class: "note" }, `${api.inBrowser ? "This page runs Loopwright in your browser, where only the scripted model exists." : "This page is a recorded demo."} Run \`loopwright compare\` or open the cockpit locally to compare the models you have.`) :
         h("div", { class: "editor" }, h("h3", {}, "Pick what to compare"),
           h("div", { class: "row", style: "flex-wrap:wrap;gap:6px 16px" }, Object.entries(providers).map(([name, p]) => {
             const box = h("input", { type: "checkbox", style: "width:auto;margin:0 6px 0 0", disabled: !p.ok });
@@ -261,7 +261,7 @@ export function createEvals(actions) {
     const head = h("div", { class: "page-head" },
       h("div", {}, h("h1", {}, "Evals"),
         h("p", { class: "sub" }, "Fixed cases, a fresh agent for each, graded on the trace as well as the answer. These run on the scripted model, so they measure the harness: whether the gate skipped, the injection was blocked, the retry fired. They say nothing about how well a particular LLM reasons.")),
-      api.static ? null : h("button", { class: "primary", disabled: busy, onclick: run }, busy ? "Running..." : report ? "Run again" : "Run the evals"));
+      api.static || api.inBrowser ? null : h("button", { class: "primary", disabled: busy, onclick: run }, busy ? "Running..." : report ? "Run again" : "Run the evals"));
     if (!report) {
       put(root, head, h("p", { class: "progress" }, progress || "No report yet. Run the evals; it takes a few seconds and needs no key."));
       return;
@@ -621,6 +621,8 @@ export function createTools() {
 }
 
 // ============================================================ ACTIVITY
+const IMPORTED = { "claude-code": "Claude Code", codex: "Codex", otel: "OpenTelemetry" };
+
 export function createActivity(actions) {
   const root = document.getElementById("runs-body");
   async function show() {
@@ -650,9 +652,42 @@ export function createActivity(actions) {
       runs.length ? h("table", { class: "grid" },
         h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Message"), h("th", {}, "Model"), h("th", { class: "n" }, "Steps"), h("th", { class: "n" }, "Tokens"), h("th", {}, ""))),
         h("tbody", {}, runs.map((r) => h("tr", { class: "clickable", onclick: () => actions.replayRun(r.turn_id) },
-          h("td", { class: "hint" }, r.started.replace("T", " ")), h("td", {}, r.message), h("td", { class: "hint" }, r.model),
+          h("td", { class: "hint" }, r.started.replace("T", " ")), h("td", {}, r.message, r.imported ? h("span", { class: "tag" }, IMPORTED[r.imported] || r.imported) : null),
+          h("td", { class: "hint" }, r.model),
           h("td", { class: "n" }, r.steps), h("td", { class: "n" }, fmt(r.tokens)), h("td", { class: r.ok ? "pass" : "fail" }, r.ok ? "" : "failed"))))) :
-        h("p", { class: "note" }, "No runs yet. Send a message in the cockpit."));
+        h("p", { class: "note" }, "No runs yet. Send a message in the cockpit."),
+      await importPanel());
+  }
+
+  // Another agent's runs, on this board: a Claude Code session, a Codex rollout, or OpenTelemetry spans.
+  async function importPanel() {
+    const result = h("div", { role: "status" });
+    const say = (r) => put(result, r.error ? h("p", { class: "fail" }, r.error) : [
+      h("p", { class: "pass" }, `Imported ${r.runs.length} run(s). Pick one to replay it.`),
+      h("ul", {}, r.runs.map((x) => h("li", {}, h("button", { class: "linkish", onclick: () => actions.replayRun(x.turn_id) }, x.message.slice(0, 90)), ` (${x.steps} steps)`)))]);
+    const file = h("input", { type: "file", accept: ".jsonl,.json", "aria-label": "A session or trace file",
+      onchange: async () => {
+        const chosen = file.files[0];
+        if (!chosen) return;
+        if (chosen.size > 30_000_000) return say({ error: "That file is larger than 30 MB." });
+        put(result, h("p", { class: "hint" }, `Reading ${chosen.name}…`));
+        const r = await api.importRuns({ name: chosen.name, text: await chosen.text() });
+        say(r);
+        if (!r.error) setTimeout(show, 1200);
+      } });
+    const found = (await api.foundRuns().catch(() => ({ found: [] }))).found || [];
+    return h("div", { class: "editor", style: "margin-top:22px" },
+      h("h2", {}, "Replay another agent's run"),
+      h("p", { class: "note" }, "The agents you already use keep a record of every run. Bring one in and watch it on this board, step by step: Claude Code sessions (~/.claude/projects), Codex rollouts (~/.codex/sessions), or any agent that exports OpenTelemetry GenAI spans. Only what that record holds is shown; nothing is invented."),
+      api.static ? h("p", { class: "hint" }, "The recorded demo cannot read files: the runs marked Claude Code, Codex and OpenTelemetry above are recorded examples. Run it in this browser, or install Loopwright, to bring in your own.") :
+        h("label", { class: "field" }, h("span", {}, "A .jsonl session or OTLP .json trace"), file),
+      found.length ? h("div", {}, h("h3", {}, "Found on this computer"),
+        h("table", { class: "grid" }, h("tbody", {}, found.map((f) => h("tr", {},
+          h("td", {}, f.label), h("td", { class: "hint" }, f.project || f.path.split("/").slice(-1)[0]),
+          h("td", { class: "hint" }, new Date(f.modified * 1000).toLocaleString()),
+          h("td", { class: "n" }, `${Math.max(1, Math.round(f.size / 1024))} KB`),
+          h("td", {}, h("button", { class: "linkish", onclick: async () => { const r = await api.importRuns({ detected: f.path }); say(r); if (!r.error) setTimeout(show, 1200); } }, "Import"))))))) : null,
+      result);
   }
   return { show };
 }

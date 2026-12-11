@@ -789,6 +789,38 @@ question = "The agent keeps choosing the wrong tool. How do you fix it?"
 answer = "Treat it as a prompt problem. Read the descriptions as the model does: are two tools overlapping, is the name misleading, does the description say when not to use it? Merge or rename, add a short example, cut the number of tools on offer for that kind of task. Then add those failing cases to a tool-selection eval so the fix is measured and stays fixed."
 
 [[concept]]
+id = "tool-search"
+term = "Deferred tool loading (tool search)"
+aliases = ["tool search", "deferred tools", "defer_loading", "lazy tool loading", "too many tools", "tool definitions bloat"]
+pillar = "tools"
+node = "context"
+kinds = ["tools.defer", "tools.discover"]
+one_liner = "Send only a few tool schemas in the prompt, list the rest by name, and let the model load what it needs."
+explain = "Every tool's name, description and JSON Schema sits in the prompt, and the prompt is paid for again on every round of the loop. With many tools (and MCP servers add dozens) the schemas can outweigh the conversation. Deferred loading sends a handful in full, lists the others in one line under 'Tools on request', and adds a search_tools tool: the model searches, the matching schemas are loaded, and from the next call on it can use them. The tool gate refuses a call to a tool that has not been loaded, because the model has not seen its arguments. In Loopwright, switch 'Deferred tool loading' on in the Lab and compare the context step's token count."
+why = "Tool schemas are often the largest fixed cost in an agent's prompt, and a long list of similar tools also makes the model pick the wrong one. Anthropic reported an 85% cut in tool tokens, and higher accuracy on large toolsets, with on-demand loading."
+tradeoff = "Each load costs a round of the loop, so a tool used on almost every turn should always be sent. And the model can only search for what it knows to look for: the one-line list of names is what keeps it from not knowing a tool exists."
+file = "loopwright/tools/discovery.py"
+try = "What's 18% of 2450, and save that as a note"
+question = "Your agent has 120 tools from a dozen MCP servers and its tool choice is getting worse. What do you do?"
+answer = "Stop sending every schema on every call. Keep the few tools used on most turns always loaded, list the rest by name, and add a search step that loads the right schemas on demand. Measure two things before and after: prompt tokens per turn and tool-selection accuracy on a labelled set. Also look at the tools themselves: overlapping names and vague descriptions cause wrong picks no matter how they are loaded, and consolidating near-duplicates often helps as much as deferring."
+
+[[concept]]
+id = "code-mode"
+term = "Code mode (programmatic tool calling)"
+aliases = ["code mode", "programmatic tool calling", "tool script", "code execution with tools", "codeact", "run_tool_script"]
+pillar = "tools"
+node = "tools"
+kinds = ["code.run"]
+one_liner = "The model writes several tool calls as one short script; only what the script prints comes back."
+explain = "In the plain loop, each tool result goes back into the context and the model is called again to choose the next step, even when the steps were obvious from the start ('compute this, then save it'). In code mode the model writes the steps once as a script that calls tools as functions; the harness runs it and returns only the printed output. Intermediate results never enter the context, and one model call replaces several. Loopwright's scripts are not run by Python: a small interpreter walks a fixed subset (assignments, if, bounded for loops, f-strings, a few builtins), and every tool call inside goes through the tool gate, so validation, budgets, approvals and the taint lock still apply call by call."
+why = "Fewer model calls and smaller contexts: Anthropic measured 37% fewer tokens on multi-step tasks. Code is also better than prose at loops and arithmetic over tool results."
+tradeoff = "Running model-written code needs a sandbox you trust, and a restricted interpreter is less capable than real Python. When the next step depends on judging a result (not just computing with it), the loop is still the right shape, because the model has to see the result to decide."
+file = "loopwright/tools/discovery.py"
+try = "What's 18% of 2450, and save that as a note"
+question = "When would you let an agent write code to call its tools instead of calling them one at a time?"
+answer = "When the steps are known up front and the data between them only needs computing, not judging: fetch three reports and total a column, look up ten orders and list the late ones. It saves model calls and keeps large intermediate results out of the context. I would run the code in a restricted interpreter or a real sandbox, send every tool call it makes through the same permission checks as a direct call, and keep the plain loop for steps where the model must read a result before deciding."
+
+[[concept]]
 id = "tool-gate"
 term = "Tool gate"
 aliases = ["permissions", "authorization", "policy enforcement", "tool approval policy", "allow ask deny"]
@@ -1051,6 +1083,22 @@ question = "An agent gave a customer a wrong answer yesterday. How do you find o
 answer = "Pull the trace for that turn. I look at what was in the context for the deciding model call: was the right information retrieved, was it crowded out, did a tool return an error the model glossed over? Then I classify the failure as retrieval, tool, reasoning or guardrail, fix that component, and add the case to the eval set so it cannot regress. Without tracing that question has no answer."
 
 [[concept]]
+id = "imported-runs"
+term = "Replaying other agents' runs"
+aliases = ["import a run", "claude code session", "codex rollout", "session log", "otel import", "other agents", "replay claude code"]
+pillar = "ops"
+node = "trace"
+kinds = ["import.source"]
+one_liner = "Another agent's recorded session, converted into Loopwright steps so it plays on this board."
+explain = "Claude Code writes every session to ~/.claude/projects as one JSON line per message; Codex writes 'rollout' files under ~/.codex/sessions; frameworks that follow OpenTelemetry's GenAI conventions export an invoke_agent span with chat and execute_tool spans under it. `loopwright runs import <file>` (or Activity, Replay another agent's run) turns each prompt in such a record into a Loopwright trace: your prompt, each model response with its tokens and the tools it asked for, each tool it ran with its result and time, permission refusals, compactions and subagents. Those agents do not record their harness internals, so only the boxes the record supports light up, and nothing is invented."
+why = "The fastest way to understand a harness is to watch one you already use, step by step, beside one you can read end to end. It also makes the gaps visible: which checks happen in your agent where you cannot see them."
+tradeoff = "The records are each vendor's internal format and change between versions, so an importer follows them and can fall behind. And a record shows what happened, not why: the prompt the model saw is usually not in it."
+file = "loopwright/runs_import.py"
+try = "Open Activity and replay the Claude Code example"
+question = "A customer's coding agent did something destructive. You have its session log. How do you investigate?"
+answer = "Rebuild the trajectory before guessing. Convert the log into an ordered list of steps: each prompt, each model response with the tool calls it asked for, each tool's arguments, result and timing, and every permission decision. Then walk back from the destructive call: what output did the model read just before asking for it, did a permission prompt appear and who approved it, was the instruction in the user's prompt or in content the agent read. That separates a model error from an approval-policy gap from a prompt injection, and each has a different fix. Keep the replay as an eval case so the fix is tested."
+
+[[concept]]
 id = "replay"
 term = "Replay"
 aliases = ["trace replay", "time travel debugging", "step-through", "session replay"]
@@ -1265,18 +1313,34 @@ answer = "With a scripted model: a deterministic stand-in that returns chosen to
 [[concept]]
 id = "hallucination"
 term = "Hallucination and grounding"
-aliases = ["hallucination", "grounding", "groundedness", "faithfulness", "fabrication", "citations", "making things up", "make things up"]
+aliases = ["hallucination", "grounding", "groundedness", "faithfulness", "fabrication", "citations", "making things up", "make things up", "grounding check"]
 pillar = "models"
 node = "guard_out"
-kinds = []
-one_liner = "A model stating something false with confidence, and the practice of tying claims to sources to prevent it."
-explain = "Models generate plausible text, and when they lack a fact the plausible continuation may be invented. Grounding counters it: give the model the source material, tell it to answer only from that, require citations, and verify them. Loopwright's handbook answers cite the card they came from and the output guard rejects citations to anything not retrieved."
-why = "A fluent wrong answer is worse than no answer, because nothing about it looks wrong."
-tradeoff = "Strict grounding makes an agent say 'I do not know' more often, which is correct and can frustrate users. Citations also only show that a source was retrieved, not that the claim follows from it."
-file = "loopwright/guardrails.py"
-try = "What is hallucination?"
+kinds = ["guard.grounding"]
+one_liner = "A model stating something false with confidence, and the checks that tie what a reply says to what actually happened."
+explain = "Models generate plausible text, and when they lack a fact the plausible continuation may be invented. Grounding counters it: give the model the source material, tell it to answer only from that, and then check the answer in code. Loopwright runs three checks on every reply before it leaves (loopwright/grounding.py). Every number above 10 must appear in something the model could read: a tool's output, the message, the prompt, or a count, sum or mean recomputed from a tool's rows. Every claim to have sent, booked, saved, scheduled or run something needs a tool call that did it and succeeded. A tool that said its results were partial must be mentioned. With guardrails on, anything unsupported is named in a note under the reply. Handbook answers also cite the card they came from, and the output guard rejects citations to anything not retrieved."
+why = "A fluent wrong answer is worse than no answer, because nothing about it looks wrong. After a tool fails, models write a confident made-up result in roughly one run in six (arXiv 2611.28341), and the user cannot tell."
+tradeoff = "The checks catch fabrication, not honest mistakes: an answer built faithfully from wrong or half-returned data passes the number check. They also cost a little false-alarm rate on numbers a model legitimately worked out itself, which is why small numbers are ignored and recomputed ones count."
+file = "loopwright/grounding.py"
+try = "What's 18% of 2450?"
 question = "How do you reduce hallucinations in a customer-facing agent?"
-answer = "Ground and verify. Retrieve authoritative content and instruct the model to answer only from it and to say when it cannot. Require citations and check them in code. Use tools for facts and arithmetic instead of recall. Make 'I do not know, here is who can help' an acceptable outcome. Then measure faithfulness on a labelled set, because you cannot manage it by reading a few transcripts."
+answer = "Ground and verify. Retrieve authoritative content and instruct the model to answer only from it and to say when it cannot. Use tools for facts and arithmetic instead of recall. Then verify in code, because the model will not always follow the instruction: check that the numbers in a reply appear in what the tools returned, that every claimed action matches a tool call that succeeded, and that citations point at passages actually retrieved. Surface what fails to the user rather than silently passing it. Make 'I do not know' an acceptable outcome, and measure faithfulness on a labelled set, including runs where tools are made to fail."
+
+[[concept]]
+id = "silent-failures"
+term = "Silent failures"
+aliases = ["silent failure", "partial results", "partial data", "fabricated result", "failure lab", "fault injection", "pagination"]
+pillar = "reliability"
+node = "guard_out"
+kinds = ["tool.partial", "lab.inject"]
+one_liner = "A failure that raises no error: the tool returned half the data, or the model covered for a tool that failed."
+explain = "Loud failures are the easy ones: an exception, a timeout, a 500. The dangerous ones finish normally. A paged API returns the first 20 of 300 rows with has_more set and the model answers from the 20. A tool errors and the model, instead of saying so, writes the result it expected. Loopwright's failure lab can cause both: 'Tools return partial results' halves every list a tool returns and flags it the way a real API does, and 'Model hides failed tools' tells the model to cover for a tool that failed. Pair them with 'Fail the first N tool calls' and watch the grounding check name what the reply cannot back up."
+why = "You cannot measure a defence against a failure you never see. Injecting the failure on purpose is how the grounding check, the turn checks and the evals are shown to work."
+tradeoff = "A check can flag a reply that ignored a partial flag, but cannot know the missing rows would have changed the answer. Studies find partial results the hardest case: fabrication after them stays high even with checks (arXiv 2611.28341)."
+file = "loopwright/toolgate.py"
+try = "What's on my calendar?"
+question = "Your agent's answers look right in testing but customers report wrong totals. What do you look for?"
+answer = "Silent failures. First, tools that page or truncate: check whether the agent read a 'has more' flag and whether the totals were computed over every page. Second, tool errors the model papered over: compare the reply's claims and numbers with what the tools actually returned in the trace. Then make both visible: a check in code that every number and claimed action in a reply is backed by a tool result, fault injection in the eval suite so the check is exercised, and an alert on the rate of replies it flags."
 
 [[concept]]
 id = "customisation-options"

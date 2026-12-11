@@ -48,6 +48,9 @@ class ToolContext:
     worker: Callable[..., dict[str, Any]] | None = None         # run a sub-loop with its own tools (browser agent)
     workflow: Callable[[str, str], dict[str, Any]] | None = None  # run a named workflow inside this turn
     small: Callable[[str], Any] | None = None                   # small(purpose) -> a callable for a narrow model job, or None
+    catalog: Callable[[], list[tuple[str, str]]] | None = None  # deferred loading: the tools search_tools can load (name, description)
+    load_tools: Callable[[list[str]], None] | None = None       # deferred loading: make these callable from the next step
+    call_tool: Callable[[str, dict[str, Any]], Any] | None = None   # code mode: one tool call through the tool gate
 
 
 @dataclass

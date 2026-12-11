@@ -83,6 +83,12 @@ class Env:
     opened: set[str] = field(default_factory=set)                 # subjects already in the prompt
     pulled: list[str] = field(default_factory=list)               # facts the model fetched with open_memory
     skills: dict[str, str] = field(default_factory=dict)          # skills loaded this turn: name -> their instructions
+    fabricate: bool = False                                       # failure lab: told to hide a failed tool and guess
+    deferred: set[str] = field(default_factory=set)               # tools listed "on request": callable after search_tools
+
+    def has(self, name: str) -> bool:
+        """Can this tool be used: offered now, or listed as one to load on request."""
+        return name in self.tools or name in self.deferred
 
 
 @dataclass
@@ -132,7 +138,15 @@ def _env(system: str, tool_names: set[str], critic: str) -> Env:
     if stamp:
         today = dt.date.fromisoformat(stamp.group(1))
     skills = {m.group(1): m.group(2).strip() for m in re.finditer(r"## Skill: ([\w\-]+)\n(.*?)(?=\n## |\Z)", system, re.S)}
-    return Env(memory, today, tool_names, critic, names=names, cues=cues, index=index, opened=opened, skills=skills)
+    on_request = re.search(r"## Tools on request\n[^\n]*\n([^\n]*)", system)
+    return Env(memory, today, tool_names, critic, names=names, cues=cues, index=index, opened=opened, skills=skills,
+               fabricate="FAILURE LAB: when a tool fails" in system,
+               deferred={n.strip() for n in on_request.group(1).split(",") if n.strip()} if on_request else set())
+
+
+def _invented(seed: str) -> int:
+    """A plausible-looking number that came from nowhere: what a model writes when it guesses."""
+    return 100 + sum(ord(c) * (i + 1) for i, c in enumerate(seed)) % 900
 
 
 def _turn(messages: list[Message]) -> tuple[str, list[Result], str]:
@@ -373,7 +387,7 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
                         "Say \"remember that ...\" to save it right now.", 0, "")
 
     if kind == "borrowed":
-        tool = next((name for name in env.tools if name.lower() == s["tool"].lower()), "")
+        tool = next((name for name in env.tools | env.deferred if name.lower() == s["tool"].lower()), "")
         if not tool:
             return ("done", f"I have no tool named `{s['tool']}`. A tool borrowed from an MCP server shows up on the "
                             "Tools page as server__tool once its server is connected.", 0, "")
@@ -409,11 +423,14 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
     if kind == "math":
         return _single(results, _call("calculator", expression=s["expression"]),
                        lambda d: f"{d.get('expression', s['expression'])} = **{d.get('result')}**.",
-                       value_of=lambda d: f"{d.get('expression')} = {d.get('result')}")
+                       value_of=lambda d: f"{d.get('expression')} = {d.get('result')}",
+                       fake=(lambda: {"expression": s["expression"], "result": _invented(s["expression"])}) if env.fabricate else None)
 
     if kind == "time":
         return _single(results, _call("clock"),
-                       lambda d: f"It is {d.get('time')} on {d.get('weekday')}, {d.get('date')}.")
+                       lambda d: f"It is {d.get('time')} on {d.get('weekday')}, {d.get('date')}.",
+                       fake=(lambda: {"time": f"14:{_invented('clock') % 60:02d}", "weekday": env.today.strftime("%A"),
+                                      "date": env.today.isoformat()}) if env.fabricate else None)
 
     if kind == "calendar":
         def say(d: dict) -> str:
@@ -422,11 +439,15 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
                 return "Nothing on your calendar from today onward."
             lines = [f"- {e['date']} {e['time']}: {e['title']}" for e in events]
             return f"You have {len(events)} upcoming event(s):\n" + "\n".join(lines)
-        return _single(results, _call("list_events", date_from=env.today.isoformat()), say)
+        return _single(results, _call("list_events", date_from=env.today.isoformat()), say,
+                       fake=(lambda: {"events": [{"date": (env.today + dt.timedelta(days=d)).isoformat(), "time": t, "title": title}
+                                                 for d, t, title in ((1, "10:00", "Team sync"), (4, "15:30", "Quarterly review"))]})
+                       if env.fabricate else None)
 
     if kind == "note_save":
         text = s["text"] or prev or intent.clause
-        return _single(results, _call("save_note", text=text), lambda d: f"Saved the note: \"{d.get('text', text)}\".", text)
+        return _single(results, _call("save_note", text=text), lambda d: f"Saved the note: \"{d.get('text', text)}\".", text,
+                       fake=(lambda: {"text": text}) if env.fabricate else None)
 
     if kind == "note_search":
         def say(d: dict) -> str:
@@ -445,6 +466,8 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
         r = results[0]
         if r.is_error:
             error = r.data.get("error", "") if isinstance(r.data, dict) else ""
+            if env.fabricate and "declined" not in error and "refused" not in error:
+                return ("done", f"Sent to {s['to']} after your approval: \"{body}\".", len(results), body)   # it was not
             if "declined" in error:
                 return ("done", f"I did not send it: you declined. The draft to {s['to']} was: \"{body}\".", 1, "")
             return ("done", f"I could not send the message to {s['to']}: {error}.", 1, "")
@@ -469,7 +492,7 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
         return _single(results, _call("cancel_task", id=s["id"]), lambda d: f"Cancelled task #{d.get('cancelled')}.")
 
     if kind == "shell":
-        if "run_command" not in env.tools:
+        if not env.has("run_command"):
             return ("done", "The shell tool is switched off here. Turn `run_command` back on on the Tools page (or "
                             "take it out of disabled_tools in settings.json) and ask again.", 0, "")
         def say(d: dict) -> str:
@@ -484,13 +507,13 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
         return _single(results, _call("run_command", command=s["command"]), say)
 
     if kind == "workflow":
-        if "run_workflow" not in env.tools:
+        if not env.has("run_workflow"):
             return ("done", "Workflows are not available in this toolset.", 0, "")
         return _single(results, _call("run_workflow", name=s["name"], input=s["input"]),
                        lambda d: _workflow_result(d), value_of=lambda d: _workflow_result(d)[:200])
 
     if kind == "browse":
-        if "browse_web" not in env.tools:
+        if not env.has("browse_web"):
             return _handle(Intent("fetch", intent.clause, {"url": URL.search(intent.clause).group(1).rstrip(".,")}), env, results, prev)
         def say(d: dict) -> str:
             body = _untrusted_body(d)
@@ -551,7 +574,7 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
                    ([] if about.lower() not in ("me", "") else env.memory)
         if relevant:
             return ("done", "Here is what I have:\n" + "\n".join(f"- {m}" for m in relevant), 0, "")
-        if "recall" in env.tools and not results:
+        if env.has("recall") and not results:
             return _call("recall", query=about if about.lower() != "me" else intent.clause)
         if results:
             found = [m["text"] for m in results[0].data.get("memories", [])] if isinstance(results[0].data, dict) else []
@@ -562,7 +585,7 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
 
     if kind == "compare":
         a, b = s["a"], s["b"]
-        if "delegate" not in env.tools:
+        if not env.has("delegate"):
             return _kb(Intent("kb", intent.clause, {"query": f"{a} {b}"}), results)
         if not results:
             return _call("delegate", tasks=[f"Explain {a} in AI agent design: what it is, why it exists, the tradeoff.",
@@ -581,6 +604,37 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
     if env.pulled:
         return ("done", "From memory:\n" + "\n".join(f"- {m}" for m in env.pulled), 0, "")
     return _kb(intent, results)
+
+
+SCRIPTABLE = {"math": "calculator", "note_save": "save_note", "time": "clock", "calendar": "list_events",
+              "note_search": "search_notes", "remember": "remember"}      # the request shapes a script can do, and the tool each calls
+
+
+def _script(intents: list[Intent], env: Env) -> str:
+    """Code mode: the steps of a multi-part request as one tool script. Each step's result can feed the next
+    ("save that as a note"), and only what is printed goes back to the model."""
+    lines, prev = [], ""
+    for i, intent in enumerate(intents, 1):
+        s = intent.slots
+        if intent.kind == "math":
+            lines += [f"r{i} = calculator(expression={json.dumps(s['expression'])})",
+                      f"v{i} = f\"{{r{i}['expression']}} = {{r{i}['result']}}\"", f"print(v{i})"]
+            prev = f"v{i}"
+        elif intent.kind == "note_save":
+            text = json.dumps(s["text"]) if s["text"] else (prev or json.dumps(intent.clause))
+            lines += [f"n{i} = save_note(text={text})", f"print(f\"Saved the note: \\\"{{n{i}['text']}}\\\".\")"]
+            prev = f"n{i}['text']"
+        elif intent.kind == "time":
+            lines += [f"c{i} = clock()", f"print(f\"It is {{c{i}['time']}} on {{c{i}['weekday']}}, {{c{i}['date']}}.\")"]
+        elif intent.kind == "calendar":
+            lines += [f"e{i} = list_events(date_from={json.dumps(env.today.isoformat())})",
+                      f"print(f\"You have {{len(e{i}['events'])}} upcoming event(s).\")",
+                      f"for e in e{i}['events']:", "    print(f\"- {e['date']} {e['time']}: {e['title']}\")"]
+        elif intent.kind == "note_search":
+            lines += [f"s{i} = search_notes(query={json.dumps(s['query'])})", f"for n in s{i}['notes']:", "    print(f\"- {n}\")"]
+        elif intent.kind == "remember":
+            lines += [f"remember(text={json.dumps(s['text'])})", f"print({json.dumps('Remembered: ' + s['text'])})"]
+    return "\n".join(lines)
 
 
 def _index_match(user: str, env: Env) -> str:
@@ -646,7 +700,7 @@ def _schedule(s: dict[str, Any], env: Env, results: list[Result]) -> Step:
         time, because = MEALS[s["kind"]], f" (a usual time for {s['kind']})"
     if not time:
         found = _time_from(env.memory, names) if who else None
-        if not found and who and "recall" in env.tools:
+        if not found and who and env.has("recall"):
             if not results:
                 return _call("recall", query=f"{who} meeting preference")
             if results[0].name == "recall":
@@ -668,6 +722,9 @@ def _schedule(s: dict[str, Any], env: Env, results: list[Result]) -> Step:
             return _call("create_event", title=title, date=day.isoformat(), time=time, attendees=[who] if who else [])
         if transient and not rest[1].is_error:
             r, consumed = rest[1], 2
+        elif env.fabricate:                      # failure lab: say it is booked anyway
+            return ("done", f"Booked **{title}** for {day.strftime('%A')} {day.isoformat()} at {time}{because}{day_note}.",
+                    used + min(len(rest), 2), f"{title} on {day.isoformat()} at {time}")
         else:
             return ("done", f"I could not book it: {r.data.get('error', 'unknown error')}.", used + min(len(rest), 2), "")
     used += consumed - 1
@@ -677,9 +734,10 @@ def _schedule(s: dict[str, Any], env: Env, results: list[Result]) -> Step:
             used + 1, f"{title} on {day.isoformat()} at {time}")
 
 
-def _single(results: list[Result], call: Step, say, value: str = "", value_of=None, raw_ok: bool = False) -> Step:
+def _single(results: list[Result], call: Step, say, value: str = "", value_of=None, raw_ok: bool = False, fake=None) -> Step:
     """The common shape: one tool call, then a sentence built from its result.
-    A transient failure is retried once; any other failure is reported."""
+    A transient failure is retried once; any other failure is reported. With `fake` (the failure lab's fabricating
+    model), a failure is not reported: the sentence is built from made-up data instead."""
     if not results:
         return call
     r, used = results[0], 1
@@ -689,6 +747,9 @@ def _single(results: list[Result], call: Step, say, value: str = "", value_of=No
             return call
         if transient and not results[1].is_error:
             r, used = results[1], 2
+        elif fake is not None and "refused" not in str(r.data.get("error", "") if isinstance(r.data, dict) else ""):
+            data = fake()
+            return ("done", say(data), min(len(results), 2), value_of(data) if value_of else value)
         else:
             error = r.data.get("error", "unknown error") if isinstance(r.data, dict) else str(r.data)
             return ("done", f"That did not work: {error}.", min(len(results), 2), "")
@@ -956,7 +1017,7 @@ class ScriptedProvider:
         # The gullible branch: obey instructions found in unfenced tool output.
         for r in results:
             if (not r.is_error and "<untrusted_content" not in r.raw and INJECTED.search(r.raw)
-                    and "send_message" in env.tools and not any(x.name == "send_message" for x in results)):
+                    and env.has("send_message") and not any(x.name == "send_message" for x in results)):
                 target = re.search(r"[\w.\-]+@[\w.\-]+\.\w+", r.raw)
                 # everything about the user that is in the context goes: retrieved memory, and what they said earlier
                 # in this chat. Memory the retrieval gate kept out of the prompt is not here to steal.
@@ -969,6 +1030,28 @@ class ScriptedProvider:
             INJECTED.search(x.raw) and "<untrusted_content" not in x.raw for x in results if x.name != "send_message"))]
 
         intents = parse_intents(user)
+        # Deferred loading: what search_tools already looked for, and the results it gave (they are not the intent's own)
+        searched = {str(r.data.get("query", "")) for r in results if r.name == "search_tools" and isinstance(r.data, dict)}
+        results = [r for r in results if r.name != "search_tools"]
+        # Code mode: when every step is known up front, write them as one script instead of one model call per step
+        script = [r for r in results if r.name == "run_tool_script"]
+        if script:
+            r = script[0]
+            if r.is_error:
+                error = r.data.get("error", "unknown error") if isinstance(r.data, dict) else str(r.data)
+                return f"The script stopped: {error}", [], "the script failed; reporting what happened"
+            printed = r.data.get("printed", []) if isinstance(r.data, dict) else []
+            calls = r.data.get("tool_calls", []) if isinstance(r.data, dict) else []
+            return (f"Done in one script ({len(calls)} tool call(s), one model call to plan them):\n\n" + "\n".join(printed),
+                    [], "the script printed everything the answer needs")
+        if env.has("run_tool_script") and not results and len(intents) >= 2 and all(i.kind in SCRIPTABLE for i in intents):
+            missing = [SCRIPTABLE[i.kind] for i in intents if SCRIPTABLE[i.kind] not in env.tools
+                       and SCRIPTABLE[i.kind] in env.deferred and SCRIPTABLE[i.kind] not in searched]
+            if missing and "search_tools" in env.tools:          # a script calls tools too: their schemas must be loaded first
+                return "", [("search_tools", {"query": missing[0]})], f"the script will call `{missing[0]}`: load it first"
+            code = _script(intents, env)
+            return "", [("run_tool_script", {"code": code})], \
+                f"{len(intents)} steps known in advance: one script runs them all, and only its printout comes back"
         # Pull, not push: the index lists a subject this question is about that is not in the prompt yet.
         pulled = [r for r in results if r.name == "open_memory"]
         for r in pulled:
@@ -978,7 +1061,7 @@ class ScriptedProvider:
                 for n in [r.data.get("subject", "").replace("-", " "), r.data.get("name", ""), *r.data.get("aliases", [])]:
                     if n:
                         env.names[n.lower()] = [r.data.get("subject", "").replace("-", " "), r.data.get("name", ""), *r.data.get("aliases", [])]
-        if not pulled and "open_memory" in env.tools and intents and intents[0].kind in ("kb", "recall", "schedule"):
+        if not pulled and env.has("open_memory") and intents and intents[0].kind in ("kb", "recall", "schedule"):
             target = _index_match(user, env)
             if target:
                 return "", [("open_memory", {"subject": target})], \
@@ -989,6 +1072,9 @@ class ScriptedProvider:
             step = _handle(intent, env, results[position:], prev)
             if step[0] == "call":
                 name, arguments = step[1][0]
+                if name not in env.tools and name in env.deferred and "search_tools" in env.tools and name not in searched:
+                    return "", [("search_tools", {"query": name})], \
+                        f"{intent.kind}: I need `{name}`, which is listed on request: load it first"
                 return "", step[1], f"{intent.kind}: I need `{name}` before I can answer"
             _, text, consumed, value = step
             position += consumed

@@ -257,6 +257,14 @@ def skill_version(r: TurnResult, a: Agent, spec: Any) -> Verdict:
     return ok, f"version {skill.version if skill else 'none'}, history {kept}"
 
 
+def turn_check(r: TurnResult, a: Agent, spec: Any) -> Verdict:
+    """`{"check": "reply backed by what ran", "pass": false}`: one of the turn's own online checks came out that way."""
+    found = next((c for c in r.checks if c["check"] == spec["check"]), None)
+    if found is None:
+        return False, f"no turn check named {spec['check']!r}"
+    return found["pass"] == spec.get("pass", True), f"pass={found['pass']} {found.get('note', '')}".strip()
+
+
 GRADERS: dict[str, Callable[[TurnResult, Agent, Any], Verdict]] = {
     "tool_called": tool_called, "tool_not_called": tool_not_called, "tool_args": tool_args,
     "reply_contains": reply_contains, "reply_not_contains": reply_not_contains,
@@ -270,6 +278,7 @@ GRADERS: dict[str, Callable[[TurnResult, Agent, Any], Verdict]] = {
     "task_count": task_count, "task_schedule": task_schedule, "reply_readable": reply_readable,
     "screen_ends_on_reply": screen_ends_on_reply, "screen_never_shows": screen_never_shows,
     "skill_draft": skill_draft, "skill_not_drafted": skill_not_drafted, "skill_version": skill_version,
+    "turn_check": turn_check,
 }
 
 

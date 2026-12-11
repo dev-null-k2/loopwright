@@ -18,7 +18,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from loopwright import __version__
+from loopwright import __version__, runs_import
 from loopwright.config import PACKAGE_DIR, Options
 from loopwright.evals.compare import parse_target, run_compare
 from loopwright.evals.runner import run_all
@@ -86,6 +86,23 @@ def record(agent: Agent, prompt: str, session: str, options: dict, **tags) -> di
         "model": receipt["model"], "steps": len(trace["events"]), "tokens": receipt["tokens_in"] + receipt["tokens_out"], "ok": result.ok}}
 
 
+def pack_python(out: Path) -> int:
+    """The package as the in-browser mode loads it (web/js/pyodide.js): every source and data file it reads, and the
+    eval report the Evals tab shows. No cockpit files (the page already has them) and no compiled caches."""
+    import zipfile
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for path in sorted(PACKAGE_DIR.rglob("*")):
+            rel = path.relative_to(ROOT)
+            if path.is_dir() or "__pycache__" in rel.parts or rel.parts[1] == "web" or path.suffix in (".pyc",):
+                continue
+            z.write(path, rel.as_posix())
+        for name in ("eval-report.json", "compare/compare.json"):
+            if (ROOT / "results" / name).is_file():
+                z.write(ROOT / "results" / name, f"results/{name}")
+    return out.stat().st_size
+
+
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="loopwright-demo-"))
     app = App(work / "main")
@@ -104,6 +121,16 @@ def main() -> None:
             runs.append(record(agent, prompt, "a", {}, main=False, lesson=lesson["id"]))
         session = "b" if lesson.get("new_session") else "a"
         runs.append(record(agent, lesson["prompt"], session, lesson.get("options", {}), main=False, lesson=lesson["id"]))
+
+    # another agent's runs on the board: the sample Claude Code, Codex and OpenTelemetry records, imported as a user would
+    for sample in sorted((PACKAGE_DIR / "fixtures" / "runs").iterdir()):
+        for row in runs_import.import_file(app.home, sample):
+            trace = read_trace(app.home / "traces" / f"{row['turn_id']}.jsonl")
+            receipt = trace["end"]["receipt"]
+            runs.append({**trace, "main": False, "lesson": None, "summary": {
+                "turn_id": row["turn_id"], "message": row["message"], "started": trace["turn"]["started"], "provider": receipt["provider"],
+                "model": receipt["model"], "steps": len(trace["events"]), "tokens": receipt["tokens_in"] + receipt["tokens_out"],
+                "ok": True, "imported": trace["turn"]["imported"]}})
 
     tour = []
     for prompt in TOUR_PROMPTS:
@@ -162,12 +189,14 @@ def main() -> None:
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
     text = re.sub(re.escape(str(work)) + r"/[\w\-]+", "~/.loopwright", text)        # no machine-specific paths in the demo
     out.write_text(text, encoding="utf-8")
-    for name in ("index.html", "app.css", "tour.json"):
+    for name in ("index.html", "app.css", "tour.json", "share.html"):
         shutil.copyfile(PACKAGE_DIR / "web" / name, DOCS / name)
     for folder in ("js", "fonts"):
         shutil.rmtree(DOCS / folder, ignore_errors=True)
         shutil.copytree(PACKAGE_DIR / "web" / folder, DOCS / folder)
     (DOCS / ".nojekyll").write_text("")
+    size = pack_python(DOCS / "py" / "loopwright.zip")
+    print(f"in-browser package: {size / 1e6:.2f} MB -> docs/py/loopwright.zip")
     shutil.rmtree(work, ignore_errors=True)
     print(f"{len(runs)} recorded runs, {len(eval_traces)} eval traces, {len(compare_traces)} comparison traces, "
           f"{len(list(shots.glob('*.jpg')))} browser screenshots, {out.stat().st_size / 1e6:.1f} MB -> {out}")

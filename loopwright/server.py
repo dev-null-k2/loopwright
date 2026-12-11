@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from loopwright import __version__, otel, qr, scheduler, tunnel, workflows, workshop
+from loopwright import __version__, otel, qr, runs_import, scheduler, share, tunnel, workflows, workshop
 from loopwright.config import PACKAGE_DIR, Options, home_dir
 from loopwright.context import IDENTITY, load_identity
 from loopwright.evals import compare as eval_compare
@@ -390,6 +390,8 @@ class App:
                 trace = read_trace(path)
             except (OSError, json.JSONDecodeError):
                 continue
+            if trace["turn"].get("imported"):           # another agent's run, brought in to replay: not this agent's numbers
+                continue
             receipt = trace["end"].get("receipt") or {}
             turns += 1
             steps += len(trace["events"])
@@ -561,9 +563,9 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             self.end_headers()
             self.wfile.write(body)
 
-        def _body(self) -> dict[str, Any]:
+        def _body(self, limit: int = 1_000_000) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length") or 0)
-            if not length or length > 1_000_000:
+            if not length or length > limit:
                 return {}
             try:
                 data = json.loads(self.rfile.read(length))
@@ -615,6 +617,8 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 return self._json(workshop.overview(root_app.home))
             if path == "/api/runs":
                 return self._json({"runs": list_traces(app.home)})
+            if path == "/api/runs/found":                 # Claude Code and Codex sessions on this computer (their usual places only)
+                return self._json({"found": runs_import.detect() if self._local() else []})
             if path.startswith("/api/runs/"):
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
@@ -625,6 +629,13 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
                 file = trace_dir(app.home) / f"{name}.jsonl"
                 return self._json(otel.to_otlp(read_trace(file))) if file.is_file() else self._json({"error": "no such run"}, 404)
+            if path.startswith("/api/share/"):
+                name = "".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-")
+                file = trace_dir(app.home) / f"{name}.jsonl"
+                if not file.is_file():
+                    return self._json({"error": "no such run"}, 404)
+                return self._file(share.render(read_trace(file), app.home).encode(), "text/html; charset=utf-8",
+                                  f"loopwright-{name}.html")
             if path == "/api/automations":
                 return self._json(app.automations())
             if path == "/api/compare/report":
@@ -682,6 +693,14 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 return self._source(parse_qs(url.query).get("path", [""])[0])
             return self._static(path)
 
+        def _file(self, body: bytes, kind: str, name: str) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def _shot(self, app: App, name: str) -> None:
             safe = "".join(ch for ch in name if ch.isalnum() or ch in "-.")
             target = trace_dir(app.home) / "shots" / safe
@@ -721,7 +740,7 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             if not self._host_ok() or not self._origin_ok():
                 return self._refuse() if self._page() else self._json({"error": "cross-site request refused"}, 403)
             path = urlparse(self.path).path
-            body = self._body()
+            body = self._body(32_000_000 if path == "/api/runs/import" else 1_000_000)     # another agent's session can be large
             app = root_app.use(str(body.get("space", "main")))
             if path == "/api/chat":
                 return self._chat(app, body)
@@ -843,6 +862,21 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                                           aliases=[str(a) for a in aliases] if isinstance(aliases, list) else None)
                 app.changed_memory()
                 return self._json({"ok": ok}, 200 if ok else 404)
+            if path == "/api/runs/import":
+                try:
+                    if body.get("detected"):              # one the list above named: the page cannot name any other path
+                        known = {f["path"] for f in runs_import.detect()} if self._local() else set()
+                        if body["detected"] not in known:
+                            return self._json({"error": "that file is not one of the sessions found on this computer"}, 400)
+                        rows = runs_import.import_file(app.home, Path(body["detected"]))
+                    else:
+                        text = str(body.get("text", ""))
+                        if not text.strip():
+                            return self._json({"error": "nothing to import (files over 30 MB are not accepted)"}, 400)
+                        rows = runs_import.save(app.home, runs_import.parse(str(body.get("name", "pasted")), text))
+                except (OSError, ValueError) as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"runs": rows})
             if path == "/api/memory/import":
                 # {source, files: [{name, text}] | text | detected: true | data, commit}. Without commit it is a
                 # preview: the real decisions, made on a scratch copy of memory.

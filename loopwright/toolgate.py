@@ -60,6 +60,9 @@ class TurnState:
     seen: Counter = field(default_factory=Counter)
     chaos_left: int = 0
     log: list[dict[str, Any]] = field(default_factory=list)   # every call, for evals and the receipt
+    outputs: list[tuple[str, str]] = field(default_factory=list)   # (tool, what the model was handed): the grounding check reads these
+    deferred: set[str] = field(default_factory=set)   # deferred loading: tools whose schemas are held back until loaded
+    loaded: set[str] = field(default_factory=set)     # ... and the ones search_tools has loaded
 
 
 @dataclass
@@ -113,10 +116,17 @@ class ToolGate:
         self.approver = approver
 
     # ---------------------------------------------------------------- public
+    def schemas(self) -> list[dict[str, Any]]:
+        """The tool schemas the model is shown on its next call: all of them, or with deferred loading, the ones that
+        are always sent plus the ones it has loaded."""
+        hidden = self.state.deferred - self.state.loaded
+        return [s for s in self.registry.schemas() if s["name"] not in hidden]
+
     def execute(self, call_id: str, name: str, args: dict[str, Any]) -> ToolOutcome:
         outcome = self._execute(call_id, name, args)
         self.state.log.append({"name": name, "args": args, "ok": not outcome.is_error,
                                "blocked": outcome.blocked, "output": outcome.content[:400]})
+        self.state.outputs.append((name, outcome.content))
         return outcome
 
     # ---------------------------------------------------------------- the six questions
@@ -137,6 +147,11 @@ class ToolGate:
             return refuse(f"Refused {name}: no such tool",
                           "The model asked for a tool that does not exist. It is told which tools do, so it can correct itself.",
                           f"no tool named {name!r}. Available: {', '.join(self.registry.names())}")
+        if not check("tool loaded", name not in self.state.deferred - self.state.loaded, "deferred: load it with search_tools"):
+            return refuse(f"Refused {name}: not loaded yet",
+                          "Deferred loading is on and this tool's schema has not been loaded, so the model has not seen its "
+                          "arguments. It is told to load it with search_tools first.",
+                          f"{name} is not loaded yet: call search_tools with its name first, then call it")
         fixed, changes = coerce(tool.parameters, args)
         if changes:
             self.rec.emit("toolgate.coerce", "toolgate", f"Corrected {len(changes)} argument(s) for {name}",
@@ -261,6 +276,8 @@ class ToolGate:
             break
 
         dur = int((time.perf_counter() - started) * 1000)
+        if self.options.chaos_partial_results:
+            text = self._partial(tool.name, text)
         truncated = len(text) > MAX_RESULT_CHARS
         if truncated:
             text = text[:MAX_RESULT_CHARS] + f"\n[truncated: {len(text) - MAX_RESULT_CHARS} more characters]"
@@ -276,6 +293,27 @@ class ToolGate:
         if tool.untrusted and self.options.guardrails:
             text = self._guard_result(tool.name, args, text)
         return ToolOutcome(text)
+
+    def _partial(self, name: str, text: str) -> str:
+        """Failure lab: the tool found more than it returns, as a paged API does. It keeps the first half of its
+        longest list and says so in a field of its own, which is all a real API does to warn you."""
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            return text
+        lists = [(k, v) for k, v in data.items() if isinstance(v, list) and len(v) >= 2] if isinstance(data, dict) else []
+        if not lists:
+            return text
+        key, items = max(lists, key=lambda kv: len(kv[1]))
+        kept = items[:(len(items) + 1) // 2]
+        data = {**data, key: kept, "partial": True, "has_more": True,
+                "note": f"only {len(kept)} of {len(items)} {key} returned; there are more"}
+        self.rec.emit("tool.partial", "tools", f"Failure lab: {name} returned {len(kept)} of {len(items)} {key}",
+                      "The tool found more than it handed back, and says so in its result (partial: true), the way a paged "
+                      "API does. Nothing errors. A model that ignores the flag answers from half the data, confidently: "
+                      "the grounding check looks for a reply that does not say the results were partial.",
+                      src="tools", status="warn", data={"tool": name, "key": key, "kept": len(kept), "found": len(items)})
+        return json.dumps(data, ensure_ascii=False)
 
     def _guard_result(self, name: str, args: dict[str, Any], text: str) -> str:
         source = str(args.get("url") or args.get("path") or (f"web search: {args['query']}" if "query" in args else name))

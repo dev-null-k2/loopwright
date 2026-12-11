@@ -65,7 +65,7 @@ def run_loop(gateway: ModelGateway, system: str, messages: list[Message], regist
             before_call(messages)
 
         # ---- REASON: one model call over everything gathered so far
-        response = gateway.call(system, messages, registry.schemas(), purpose=purpose, iteration=iteration,
+        response = gateway.call(system, messages, gate.schemas(), purpose=purpose, iteration=iteration,
                                 src="context" if iteration == start else "tools", rec=rec)
         messages.append({"role": "assistant", "content": response.text,
                          "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.arguments}

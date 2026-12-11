@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Loopwright run</title>
+<!--
+  ONE RUN, IN ONE FILE. Loopwright writes this page when you share a turn: `loopwright share last`, or Share under a
+  reply in the cockpit. Everything it needs is inside it: the recorded steps (the JSON below), the drawing of the
+  architecture, a player, and a GIF encoder. It loads nothing from anywhere, so it opens offline, from an email, from a
+  Slack upload, from any static host.
+
+  The file holds the whole run: the message, the reply, and whatever the agent read along the way (memory it used,
+  tool results). Read it before you post it somewhere public.
+-->
+<style>
+  :root { --bg: #f6f7fa; --panel: #fff; --ink: #15233d; --ink-2: #4a5873; --ink-3: #7a879c; --line: #c9d1dc; --line-2: #dfe4eb;
+          --gateway: #51607a; --harness: #b96a00; --loop: #2456d6; --memory: #12805a; --safety: #c0342c; --ops: #6a48c2;
+          --warn: #b96a00; --bad: #c0342c; --r: 10px;
+          --ui: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+          --code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--ui); }
+  header { padding: 18px 20px 6px; max-width: 1400px; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 21px; line-height: 1.3; }
+  header p { margin: 4px 0 0; color: var(--ink-2); font-size: 13.5px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 10px 20px 24px; max-width: 1400px; margin: 0 auto; }
+  .stage { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r); overflow: hidden; }
+  canvas { display: block; width: 100%; height: auto; background: #fff; }
+  .transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line-2); }
+  .transport input[type=range] { flex: 1 1 160px; min-width: 120px; }
+  button, select { font: inherit; font-size: 14px; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+                   border-radius: 8px; padding: 6px 12px; cursor: pointer; min-height: 36px; }
+  button.primary { background: var(--loop); border-color: var(--loop); color: #fff; }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible, select:focus-visible, input:focus-visible, li:focus-visible { outline: 2px solid var(--loop); outline-offset: 2px; }
+  .where { color: var(--ink-2); font-size: 13px; min-width: 92px; text-align: right; }
+  .caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* the canvas shows it; this is for screen readers */
+  aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r); padding: 12px 14px; }
+  .card h2 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
+  .reply { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; }
+  .reply code { font-family: var(--code); font-size: 13px; background: var(--bg); padding: 0 3px; border-radius: 4px; }
+  .meta { color: var(--ink-2); font-size: 13px; margin-top: 8px; }
+  .checks { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13.5px; }
+  .checks li::before { content: "✓ "; color: var(--memory); font-weight: 700; }
+  .checks li.fail::before { content: "✗ "; color: var(--bad); }
+  ol.steps { position: relative; margin: 0; padding: 0; list-style: none; max-height: 420px; overflow: auto; font-size: 13.5px; }
+  ol.steps li { display: grid; grid-template-columns: 30px 8px 1fr; gap: 8px; align-items: baseline; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+  ol.steps li:hover { background: var(--bg); }
+  ol.steps li.now { background: color-mix(in srgb, var(--c) 14%, transparent); }
+  ol.steps li.future { opacity: .55; }
+  ol.steps li.sub { padding-left: 18px; }
+  ol.steps .n { color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
+  ol.steps .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); align-self: center; }
+  ol.steps .bad { color: var(--bad); }
+  .export { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hint { color: var(--ink-3); font-size: 12.5px; margin: 6px 0 0; }
+  footer { text-align: center; color: var(--ink-3); font-size: 12.5px; padding: 0 20px 24px; }
+  footer a { color: var(--loop); }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } ol.steps { max-height: 300px; } }
+  @media (max-width: 520px) { header, main { padding-left: 10px; padding-right: 10px; } .where { min-width: 0; } }
+  @media (max-width: 700px) {       /* the canvas caption is small on a phone: show it as text as well */
+    .caption { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal;
+               padding: 10px 12px 12px; border-top: 1px solid var(--line-2); font-size: 14px; color: var(--ink-2); }
+    .caption b { display: block; color: var(--ink); font-size: 15px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">A Loopwright run</h1>
+  <p id="sub">Every step the agent took, on the architecture it took it in.</p>
+</header>
+<main>
+  <section class="stage" aria-label="The run, step by step">
+    <canvas id="board" width="944" height="720" role="img" aria-label="The agent's architecture, with the current step lit up"></canvas>
+    <div class="transport">
+      <button id="start" aria-label="Back to the start">⏮</button>
+      <button id="back" aria-label="Previous step">◀</button>
+      <button id="play" class="primary" aria-label="Play">Play</button>
+      <button id="next" aria-label="Next step">▶</button>
+      <input id="seek" type="range" min="0" max="0" value="0" aria-label="Step">
+      <select id="speed" aria-label="Speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+      <span class="where" id="where" aria-live="polite"></span>
+    </div>
+    <div class="caption" id="caption" aria-live="polite"></div>
+  </section>
+  <aside>
+    <div class="card"><h2>Reply</h2><div class="reply" id="reply"></div><div class="meta" id="receipt"></div><ul class="checks" id="checks"></ul></div>
+    <div class="card"><h2>Steps</h2><ol class="steps" id="steps"></ol></div>
+    <div class="card"><h2>Save it</h2>
+      <div class="export">
+        <button id="gif">Download GIF</button>
+        <button id="video">Record a video</button>
+        <button id="page">Download this page</button>
+      </div>
+      <p class="hint" id="export-note">Both are made here, in your browser: nothing is uploaded.</p>
+    </div>
+  </aside>
+</main>
+<footer>Made with <a href="https://github.com/dev-null-k2/loopwright">Loopwright</a>, an AI agent you can watch work. <span id="made"></span></footer>
+
+<script type="application/json" id="run">__LOOPWRIGHT_RUN__</script>
+
+<script id="gif-encoder">
+// ---------------------------------------------------------------- a GIF encoder, about a hundred lines
+// GIF89a: a palette of up to 256 colours, then each frame as palette indexes compressed with LZW. The palette here
+// is fixed: a 6x6x6 colour cube plus up to 40 exact colours taken from the frames (the drawing uses few colours, so
+// its own colours come through exactly and only anti-aliased edges are rounded). Each frame after the first stores
+// only the rectangle that changed.
+function gifPalette(frames) {
+  const counts = new Map();
+  for (const f of frames.slice(0, 1).concat(frames.slice(-1))) {
+    const d = f.data;
+    for (let i = 0; i < d.length; i += 4 * 7) {
+      const key = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  const palette = [];
+  for (const [key] of [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40)) palette.push([key >> 16, (key >> 8) & 255, key & 255]);
+  for (let r = 0; r < 6; r++) for (let g = 0; g < 6; g++) for (let b = 0; b < 6; b++) palette.push([r * 51, g * 51, b * 51]);
+  while (palette.length < 256) palette.push([0, 0, 0]);
+  return palette;
+}
+
+function gifIndexer(palette) {
+  const cache = new Map();
+  return (r, g, b) => {
+    const key = (r << 16) | (g << 8) | b;
+    let best = cache.get(key);
+    if (best !== undefined) return best;
+    let dist = Infinity;
+    for (let i = 0; i < palette.length; i++) {
+      const p = palette[i];
+      const d = (p[0] - r) ** 2 * 3 + (p[1] - g) ** 2 * 4 + (p[2] - b) ** 2 * 2;
+      if (d < dist) { dist = d; best = i; if (d === 0) break; }
+    }
+    cache.set(key, best);
+    return best;
+  };
+}
+
+function gifLZW(indexes, minCode) {
+  const clear = 1 << minCode, eoi = clear + 1;
+  let size = minCode + 1, next = eoi + 1, table = new Map();
+  const bytes = [];
+  let acc = 0, bits = 0;
+  const emit = (code) => { acc |= code << bits; bits += size; while (bits >= 8) { bytes.push(acc & 255); acc >>>= 8; bits -= 8; } };
+  emit(clear);
+  let prefix = indexes[0];
+  for (let i = 1; i < indexes.length; i++) {
+    const k = indexes[i], key = prefix * 256 + k, found = table.get(key);
+    if (found !== undefined) { prefix = found; continue; }
+    emit(prefix);
+    if (next === 4096) { emit(clear); next = eoi + 1; size = minCode + 1; table = new Map(); }
+    else { if (next >= 1 << size) size++; table.set(key, next++); }
+    prefix = k;
+  }
+  emit(prefix);
+  emit(eoi);
+  if (bits > 0) bytes.push(acc & 255);
+  return bytes;
+}
+
+// frames: [{data: RGBA bytes of width x height, delay: hundredths of a second}] -> Uint8Array holding the GIF
+function encodeGIF(frames, width, height) {
+  const palette = gifPalette(frames), index = gifIndexer(palette);
+  const out = [];
+  const word = (n) => out.push(n & 255, (n >> 8) & 255);
+  for (const c of "GIF89a") out.push(c.charCodeAt(0));
+  word(width); word(height); out.push(0xf7, 0, 0);
+  for (const [r, g, b] of palette) out.push(r, g, b);
+  out.push(0x21, 0xff, 11); for (const c of "NETSCAPE2.0") out.push(c.charCodeAt(0)); out.push(3, 1, 0, 0, 0);   // loop forever
+  let previous = null;
+  frames.forEach((frame, n) => {
+    const pixels = new Uint8Array(width * height);
+    const d = frame.data;
+    for (let i = 0, p = 0; p < pixels.length; i += 4, p++) pixels[p] = index(d[i], d[i + 1], d[i + 2]);
+    let x0 = 0, y0 = 0, x1 = width - 1, y1 = height - 1;
+    if (previous) {                                // only the rectangle that changed since the last frame
+      x0 = width; y0 = height; x1 = -1; y1 = -1;
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        if (pixels[y * width + x] !== previous[y * width + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+      if (x1 < 0) { x0 = y0 = x1 = y1 = 0; }       // nothing changed: one pixel, so the frame still holds its time
+    }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, rect = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) rect.set(pixels.subarray((y0 + y) * width + x0, (y0 + y) * width + x0 + w), y * w);
+    out.push(0x21, 0xf9, 4, 1 << 2); word(frame.delay || 100); out.push(0, 0);        // keep the frame under the next one
+    out.push(0x2c); word(x0); word(y0); word(w); word(h); out.push(0);
+    out.push(8);
+    const data = gifLZW(rect, 8);
+    for (let i = 0; i < data.length; i += 255) { const chunk = data.slice(i, i + 255); out.push(chunk.length, ...chunk); }
+    out.push(0);
+    previous = pixels;
+  });
+  out.push(0x3b);
+  return new Uint8Array(out);
+}
+</script>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- the run
+// The page as it arrived, before this script changes anything, so "Download this page" saves the original.
+const SOURCE = `<!doctype html>\n${document.documentElement.outerHTML}`;
+const RUN = (() => { try { return JSON.parse(document.getElementById("run").textContent); } catch { return null; } })();
+const $ = (id) => document.getElementById(id);
+
+// The architecture, as the cockpit's simple drawing (loopwright/web/js/board.js) has it. A test keeps the two the same.
+const X = [36, 214, 392, 586, 766], BW = 150, BH = 62, ROW = { a: 64, b: 168, m: 348, o: 494 }, BUS = 312;
+const NODES = [
+  { id: "you", x: X[0], y: ROW.a, label: "You", sub: "asks, and approves", pillar: "gateway", stages: ["user", "human"] },
+  { id: "door", x: X[1], y: ROW.a, label: "Gateway", sub: "terminal, web, chat", pillar: "gateway", stages: ["gateway", "scheduler"] },
+  { id: "context", x: X[2], y: ROW.a, label: "Context", sub: "what the model sees", pillar: "harness", stages: ["context"] },
+  { id: "model", x: X[3], y: ROW.a, label: "Model", sub: "answer, or use a tool", pillar: "loop", stages: ["model", "planner", "critic"] },
+  { id: "tools", x: X[4], y: ROW.a, label: "Tools", sub: "checked, then run", pillar: "harness", stages: ["toolgate", "tools"] },
+  { id: "guard", x: X[0], y: ROW.b, label: "Guardrails", sub: "in · tool results · out", pillar: "safety", stages: ["guard_in", "guard_tool", "guard_out"] },
+  { id: "reply", x: X[1], y: ROW.b, label: "Reply", sub: "out the same door", pillar: "gateway", stages: ["reply"] },
+  { id: "workflow", x: X[3], y: ROW.b, label: "Workflow", sub: "fixed steps, no loop", pillar: "loop", stages: ["workflow"] },
+  { id: "workers", x: X[4], y: ROW.b, label: "Workers", sub: "sub-agents, own context", pillar: "loop", stages: ["subagent"] },
+  { id: "working", x: X[0], y: ROW.m, label: "Working memory", sub: "this conversation", pillar: "memory", stages: ["working"] },
+  { id: "skills", x: X[1], y: ROW.m, label: "Skills", sub: "procedural: how-to", pillar: "memory", stages: ["procedural"] },
+  { id: "consolidate", x: X[2], y: ROW.m, label: "Consolidation", sub: "distil chats into facts", pillar: "memory", stages: ["consolidate"] },
+  { id: "facts", x: X[3], y: ROW.m, label: "Facts", sub: "semantic, plus handbook", pillar: "memory", stages: ["semantic", "kb"] },
+  { id: "episodes", x: X[4], y: ROW.m, label: "Episodes", sub: "episodic: what happened", pillar: "memory", stages: ["episodic"] },
+  { id: "gate", x: 486, y: BUS - 20, w: 138, h: 40, label: "Retrieval gate", sub: "search memory at all?", pillar: "memory", stages: ["gate"], small: true },
+  { id: "always", x: 300, y: BUS - 20, w: 150, h: 40, label: "Profile + index", sub: "always in the prompt", pillar: "memory", stages: ["profile", "index"], small: true },
+  { id: "evals", x: X[0], y: ROW.o, label: "Evals", sub: "was this turn good?", pillar: "ops", stages: ["evals"] },
+  { id: "cost", x: X[1], y: ROW.o, label: "Receipt", sub: "tokens, time, cost", pillar: "ops", stages: ["cost"] },
+  { id: "trace", x: X[2], y: ROW.o, label: "Trace", sub: "every step, saved", pillar: "ops", stages: ["trace", "checkpoint"] },
+  { id: "release", x: X[3], y: ROW.o, label: "Release gate", sub: "ship only if it passes", pillar: "ops", stages: ["release"] },
+].map((n) => ({ w: BW, h: BH, ...n }));
+const ZONES = [
+  [12, 22, 920, 238, "Harness: one turn, from your message to the reply"],
+  [574, 44, 348, 208, "Loop: decide, act, look at the result, repeat"],
+  [12, 270, 920, 176, "Memory: what the agent keeps between turns"],
+  [12, 460, 920, 108, "LLM-Ops: how every turn is recorded and judged"],
+];
+const mid = (i) => X[i] + BW / 2;
+const LINKS = [
+  ["you", "door", `M${X[0] + BW} 95H${X[1]}`], ["door", "context", `M${X[1] + BW} 95H${X[2]}`], ["context", "model", `M${X[2] + BW} 95H${X[3]}`],
+  ["model", "tools", `M${X[3] + BW} 84H${X[4]}`], ["tools", "model", `M${X[4]} 106H${X[3] + BW}`], ["tools", "workers", `M${mid(4)} ${ROW.a + BH}V${ROW.b}`],
+  ["workflow", "model", `M690 ${ROW.b}V${ROW.a + BH}`], ["model", "reply", `M640 ${ROW.a + BH}V147H500V199H${X[1] + BW}`],
+  ["reply", "door", `M${mid(1)} ${ROW.b}V${ROW.a + BH}`], ["working", "consolidate", `M${mid(0)} ${ROW.m + BH}V428H${mid(2)}V${ROW.m + BH}`],
+  ["consolidate", "facts", `M${X[2] + BW} ${ROW.m + 31}H${X[3]}`], ["evals", "cost", `M${X[0] + BW} ${ROW.o + 31}H${X[1]}`],
+  ["cost", "trace", `M${X[1] + BW} ${ROW.o + 31}H${X[2]}`], ["trace", "release", `M${X[2] + BW} ${ROW.o + 31}H${X[3]}`],
+];
+const DECOR = [`M${mid(2)} ${ROW.a + BH}V${BUS}`, `M${mid(0)} ${ROW.m}V${BUS}H${mid(2)}`, `M${mid(1)} ${ROW.m}V${BUS}`,
+               `M${mid(2)} ${BUS}H${mid(4)}V${ROW.m}`, `M${mid(3)} ${BUS}V${ROW.m}`];
+const COLORS = { gateway: "#51607a", harness: "#b96a00", loop: "#2456d6", memory: "#12805a", safety: "#c0342c", ops: "#6a48c2" };
+const INK = "#15233d", INK2 = "#4a5873", INK3 = "#7a879c", LINE = "#c9d1dc", LINE2 = "#dfe4eb";
+const STATUS = { warn: ["#b96a00", "!"], blocked: ["#c0342c", "×"], error: ["#c0342c", "×"] };
+const BY_STAGE = Object.fromEntries(NODES.flatMap((n) => n.stages.map((s) => [s, n])));
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+const TOP = 48, CAPTION = 628;               // the prompt across the top, the board, then the caption
+
+// ---------------------------------------------------------------- drawing one moment of the run
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+function wrap(ctx, text, width, lines) {
+  const words = String(text || "").replace(/\s+/g, " ").trim().split(" ");
+  const out = [];
+  let line = "";
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > width && line) {
+      out.push(line);
+      line = word;
+      if (out.length === lines) break;
+    } else line = test;
+  }
+  if (out.length < lines && line) out.push(line);
+  if (out.length === lines && words.join(" ").length > out.join(" ").length) {
+    let last = out[lines - 1];
+    while (last && ctx.measureText(`${last}…`).width > width) last = last.slice(0, -1);
+    out[lines - 1] = `${last}…`;
+  }
+  return out;
+}
+
+function arrow(ctx, path, color, dashed) {
+  ctx.save();
+  ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.setLineDash(dashed ? [7, 6] : []);
+  ctx.stroke(new Path2D(path));
+  ctx.restore();
+}
+
+function hop(from, to) {                      // a path between two boxes that have no line of their own
+  const a = { x: from.x + from.w / 2, y: from.y + from.h / 2 }, b = { x: to.x + to.w / 2, y: to.y + to.h / 2 };
+  const edge = (n, p, q) => {               // where the segment p -> q leaves box n
+    const dx = q.x - p.x, dy = q.y - p.y;
+    const tx = dx ? (n.w / 2) / Math.abs(dx) : Infinity, ty = dy ? (n.h / 2) / Math.abs(dy) : Infinity;
+    const t = Math.min(tx, ty);
+    return { x: p.x + dx * t, y: p.y + dy * t };
+  };
+  const s = edge(from, a, b), e = edge(to, b, a);
+  return `M${s.x} ${s.y}L${e.x} ${e.y}`;
+}
+
+function drawMoment(ctx, events, index, { reply = false } = {}) {
+  const shown = events.slice(0, index + 1);
+  const e = events[index];
+  const node = e ? BY_STAGE[e.stage] : null;
+  const from = e ? BY_STAGE[e.src] : null;
+  ctx.save();
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, 944, 720);
+  // the prompt
+  ctx.fillStyle = INK; ctx.font = `600 17px ${FONT}`; ctx.textBaseline = "middle";
+  const prompt = wrap(ctx, RUN.turn.message || "A Loopwright run", 860, 1)[0] || "";
+  ctx.fillText(prompt, 20, 26);
+  ctx.translate(0, TOP);
+  // zones
+  ctx.font = `600 12px ${FONT}`; ctx.textBaseline = "alphabetic";
+  for (const [x, y, w, h, label] of ZONES) {
+    ctx.save(); ctx.strokeStyle = LINE2; ctx.setLineDash([4, 4]); roundRect(ctx, x, y, w, h, 12); ctx.stroke(); ctx.restore();
+    ctx.fillStyle = INK3; ctx.fillText(label, x + 12, y + 16);
+  }
+  // the lines at rest
+  ctx.strokeStyle = LINE; ctx.lineWidth = 1.5;
+  for (const p of DECOR) ctx.stroke(new Path2D(p));
+  for (const [, , p] of LINKS) ctx.stroke(new Path2D(p));
+  // where the data came from
+  if (node && from && from !== node) {
+    const link = LINKS.find(([a, b]) => a === from.id && b === node.id);
+    arrow(ctx, link ? link[2] : hop(from, node), COLORS[node.pillar], !link);
+  }
+  // the boxes: used ones tinted, the current one lit
+  const used = new Set(shown.map((x) => BY_STAGE[x.stage]?.id));
+  for (const n of NODES) {
+    const color = COLORS[n.pillar], now = node === n, was = used.has(n.id);
+    ctx.save();
+    roundRect(ctx, n.x, n.y, n.w, n.h, 10);
+    ctx.fillStyle = now ? color : was ? `${color}1f` : "#ffffff"; ctx.fill();
+    ctx.lineWidth = now ? 3 : 1.5; ctx.strokeStyle = was || now ? color : LINE; ctx.stroke();
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = now ? "#ffffff" : INK;
+    ctx.font = `600 ${n.small ? 13 : 15}px ${FONT}`;
+    ctx.fillText(n.label, n.x + n.w / 2, n.y + (n.small ? n.h / 2 - 6 : 24));
+    ctx.fillStyle = now ? "#ffffffdd" : INK2; ctx.font = `${n.small ? 11 : 12}px ${FONT}`;
+    ctx.fillText(n.sub, n.x + n.w / 2, n.y + (n.small ? n.h / 2 + 9 : 43));
+    if (now && STATUS[e.status]) {
+      const [c, mark] = STATUS[e.status];
+      ctx.beginPath(); ctx.arc(n.x + n.w - 4, n.y + 4, 11, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = `700 14px ${FONT}`; ctx.fillText(mark, n.x + n.w - 4, n.y + 5);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+  // the caption: what this step did, in plain words
+  ctx.save();
+  ctx.fillStyle = "#f6f7fa"; ctx.fillRect(0, CAPTION, 944, 720 - CAPTION);
+  ctx.fillStyle = LINE2; ctx.fillRect(0, CAPTION, 944, 1);
+  ctx.textBaseline = "alphabetic";
+  if (reply) {
+    ctx.fillStyle = INK; ctx.font = `600 15px ${FONT}`; ctx.fillText("Reply", 20, CAPTION + 26);
+    ctx.font = `14px ${FONT}`; ctx.fillStyle = INK2;
+    wrap(ctx, plain(RUN.end?.reply || ""), 900, 3).forEach((line, i) => ctx.fillText(line, 20, CAPTION + 48 + i * 19));
+  } else if (e) {
+    const label = RUN.stages?.[e.stage]?.[0] || e.stage;
+    ctx.fillStyle = node ? COLORS[node.pillar] : INK; ctx.font = `600 13px ${FONT}`;
+    ctx.fillText(`Step ${index + 1} of ${events.length} · ${label}`, 20, CAPTION + 22);
+    ctx.fillStyle = INK; ctx.font = `600 15px ${FONT}`;
+    ctx.fillText(wrap(ctx, e.title, 900, 1)[0] || "", 20, CAPTION + 44);
+    ctx.fillStyle = INK2; ctx.font = `13.5px ${FONT}`;
+    wrap(ctx, e.detail, 900, 2).forEach((line, i) => ctx.fillText(line, 20, CAPTION + 66 + i * 18));
+  }
+  ctx.fillStyle = INK3; ctx.font = `11.5px ${FONT}`; ctx.textAlign = "right";
+  ctx.fillText("Loopwright · github.com/dev-null-k2/loopwright", 930, 714);
+  ctx.restore();
+}
+
+const plain = (text) => String(text).replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1");
+const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const lightMarkdown = (text) => escapeHTML(text).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`\n]+)`/g, "<code>$1</code>");
+
+// ---------------------------------------------------------------- the page
+const canvas = $("board"), ctx = canvas.getContext("2d");
+let events = [], index = -1, timer = 0, speed = 1, atReply = false;
+
+function fit() {                                // sharp on high-density screens, same drawing coordinates
+  const scale = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = 944 * scale; canvas.height = 720 * scale;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+}
+
+function show(i, { reply = false } = {}) {
+  index = Math.max(0, Math.min(events.length - 1, i));
+  atReply = reply;
+  drawMoment(ctx, events, index, { reply });
+  const e = events[index];
+  $("seek").value = String(index);
+  $("where").textContent = events.length ? `${index + 1} / ${events.length}` : "";
+  $("caption").replaceChildren();
+  if (e) {
+    const b = document.createElement("b"), span = document.createElement("span");
+    b.textContent = `${index + 1}. ${e.title}`;
+    span.textContent = e.detail || "";
+    $("caption").append(b, " ", span);
+  }
+  [...$("steps").children].forEach((li, n) => { li.classList.toggle("now", n === index); li.classList.toggle("future", n > index); });
+  const row = $("steps").children[index], list = $("steps");      // scroll the list only, never the page
+  if (row && (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)) {
+    list.scrollTop = row.offsetTop - list.clientHeight / 2;
+  }
+}
+
+function play() {
+  if (timer) return pause();
+  if (index >= events.length - 1) show(0);
+  $("play").textContent = "Pause"; $("play").setAttribute("aria-label", "Pause");
+  const tick = () => {
+    if (index >= events.length - 1) { show(index, { reply: true }); return pause(); }
+    show(index + 1);
+    timer = setTimeout(tick, 900 / speed);
+  };
+  timer = setTimeout(tick, 400 / speed);
+}
+
+function pause() {
+  clearTimeout(timer); timer = 0;
+  $("play").textContent = "Play"; $("play").setAttribute("aria-label", "Play");
+}
+
+// ---------------------------------------------------------------- exports, made here in the browser
+function frames(width = 720) {                 // one frame per step, then the reply, at `width` pixels across
+  const scale = width / 944, height = Math.round(720 * scale);
+  const off = document.createElement("canvas");
+  off.width = width; off.height = height;
+  const c = off.getContext("2d", { willReadFrequently: true });
+  const out = [];
+  const grab = (draw, delay) => { c.setTransform(scale, 0, 0, scale, 0, 0); draw(c); out.push({ data: c.getImageData(0, 0, width, height).data, delay }); };
+  events.forEach((_, i) => grab((cx) => drawMoment(cx, events, i), i === 0 ? 120 : 90));
+  grab((cx) => drawMoment(cx, events, events.length - 1, { reply: true }), 400);
+  return { frames: out, width, height };
+}
+
+async function makeGIF(width = 720) {
+  const { frames: list, width: w, height: h } = frames(width);
+  return encodeGIF(list, w, h);
+}
+
+function download(bytes, name, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+const fileName = (ext) => `loopwright-${(RUN.turn.turn_id || "run").replace(/[^\w-]/g, "")}.${ext}`;
+
+async function saveGIF() {
+  $("gif").disabled = true; $("export-note").textContent = `Drawing ${events.length + 1} frames…`;
+  await new Promise((r) => setTimeout(r, 30));
+  const bytes = await makeGIF(720);
+  download(bytes, fileName("gif"), "image/gif");
+  $("export-note").textContent = `Saved ${fileName("gif")}, ${(bytes.length / 1e6).toFixed(1)} MB.`;
+  $("gif").disabled = false;
+}
+
+async function recordVideo() {
+  if (!window.MediaRecorder || !canvas.captureStream) { $("export-note").textContent = "This browser cannot record a video. The GIF works everywhere."; return; }
+  const type = ["video/webm;codecs=vp9", "video/webm", "video/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
+  if (!type) { $("export-note").textContent = "This browser cannot record a video. The GIF works everywhere."; return; }
+  pause();
+  const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: type });
+  const chunks = [];
+  recorder.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
+  recorder.onstop = () => {
+    download(new Blob(chunks, { type }), fileName(type.includes("mp4") ? "mp4" : "webm"), type);
+    $("video").disabled = false;
+    $("export-note").textContent = "Saved. Both are made here, in your browser: nothing is uploaded.";
+  };
+  $("video").disabled = true; $("export-note").textContent = "Recording: the run plays once, then the file is saved.";
+  recorder.start();
+  show(0);
+  for (let i = 1; i < events.length; i++) { await new Promise((r) => setTimeout(r, 900)); show(i); }
+  await new Promise((r) => setTimeout(r, 900)); show(events.length - 1, { reply: true });
+  await new Promise((r) => setTimeout(r, 3000));
+  recorder.stop();
+}
+
+function boot() {
+  if (!RUN || !Array.isArray(RUN.events)) {
+    $("title").textContent = "This file holds no run";
+    $("sub").textContent = "Make one with `loopwright share last`, or Share under a reply in the cockpit.";
+    return;
+  }
+  events = RUN.events.filter((e) => BY_STAGE[e.stage]);
+  document.title = `${RUN.turn.message || "A run"} · Loopwright`;
+  $("title").textContent = RUN.turn.message || "A Loopwright run";
+  const r = RUN.end?.receipt || {};
+  $("sub").textContent = [RUN.source || `${RUN.turn.provider || "a model"}${RUN.turn.model ? `: ${RUN.turn.model}` : ""}`,
+                          `${events.length} steps`, RUN.turn.started ? RUN.turn.started.replace("T", " ") : ""].filter(Boolean).join(" · ");
+  $("reply").innerHTML = lightMarkdown(RUN.end?.reply || "(no reply recorded)");
+  $("receipt").textContent = r.line || "";
+  $("checks").replaceChildren(...(RUN.end?.checks || []).map((c) => {
+    const li = document.createElement("li");
+    li.className = c.pass ? "" : "fail";
+    li.textContent = `${c.check}${c.note ? ` (${c.note})` : ""}`;
+    return li;
+  }));
+  $("made").textContent = RUN.made ? `Shared from version ${RUN.made}.` : "";
+  $("steps").replaceChildren(...events.map((e, i) => {
+    const li = document.createElement("li");
+    const node = BY_STAGE[e.stage];
+    li.style.setProperty("--c", node ? COLORS[node.pillar] : INK3);
+    li.className = e.span && e.span !== "main" ? "sub" : "";
+    li.tabIndex = 0;
+    const n = document.createElement("span"); n.className = "n"; n.textContent = String(i + 1);
+    const dot = document.createElement("span"); dot.className = "dot";
+    const t = document.createElement("span"); t.textContent = e.title;
+    if (["warn", "blocked", "error"].includes(e.status)) t.className = "bad";
+    li.append(n, dot, t);
+    li.onclick = () => { pause(); show(i); };
+    li.onkeydown = (ev) => { if (ev.key === "Enter") { pause(); show(i); } };
+    return li;
+  }));
+  $("seek").max = String(Math.max(0, events.length - 1));
+  $("seek").oninput = () => { pause(); show(Number($("seek").value)); };
+  $("play").onclick = play;
+  $("back").onclick = () => { pause(); show(index - 1); };
+  $("next").onclick = () => { pause(); index >= events.length - 1 ? show(index, { reply: true }) : show(index + 1); };
+  $("start").onclick = () => { pause(); show(0); };
+  $("speed").onchange = () => { speed = Number($("speed").value); };
+  $("gif").onclick = saveGIF;
+  $("video").onclick = recordVideo;
+  $("page").onclick = () => download(SOURCE, fileName("html"), "text/html");
+  document.addEventListener("keydown", (ev) => {
+    if (ev.target.matches("input, select, button")) return;
+    const keys = { " ": play, ArrowLeft: () => $("back").click(), ArrowRight: () => $("next").click(), Home: () => $("start").click() };
+    if (keys[ev.key]) { ev.preventDefault(); keys[ev.key](); }
+  });
+  fit();
+  window.addEventListener("resize", () => { fit(); show(index, { reply: atReply }); });
+  show(events.length ? 0 : -1);
+  if (events.length && !matchMedia("(prefers-reduced-motion: reduce)").matches) play();
+}
+
+// for `loopwright share --gif`, which opens this page in a headless browser and asks for the bytes
+window.loopwrightShare = {
+  steps: () => events.length,
+  gifBase64: async (width = 720) => {
+    const bytes = await makeGIF(width);
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  },
+};
+boot();
+</script>
+</body>
+</html>

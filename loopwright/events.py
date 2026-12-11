@@ -253,5 +253,6 @@ def list_traces(home: Path, limit: int = 50) -> list[dict[str, Any]]:
             "steps": len(trace["events"]),
             "tokens": receipt.get("tokens_in", 0) + receipt.get("tokens_out", 0),
             "ok": end.get("ok", True),
+            "imported": turn.get("imported", ""),          # another agent's run (loopwright/runs_import.py)
         })
     return rows

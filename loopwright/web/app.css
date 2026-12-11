@@ -418,6 +418,8 @@ dialog.connect code { font-size: 14px; background: var(--sunk); padding: 2px 7px
 .connect-error { color: var(--warn); font-size: 14px; margin-top: 8px !important; }
 .connect-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
 .connect-actions button.big { font-size: 17px; padding: 10px 26px; }
+dialog.connect h3 { font-size: 16px; margin: 16px 0 6px; }
+.connect-limits { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; line-height: 1.45; color: var(--ink-2); }
 .connect-status { color: var(--ink-2); padding-left: 22px; position: relative; }
 .connect-status::before { content: ""; position: absolute; left: 2px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--focus); animation: waiting 1.2s ease-in-out infinite; }
 @keyframes waiting { 50% { opacity: .25; } }
@@ -725,3 +727,7 @@ table.scorecards { margin-top: 6px; }
 .tour-code { font: 12.5px/1.5 var(--code); background: var(--sunk); border-radius: var(--r); padding: 8px 10px; margin: 0 0 12px; white-space: pre-wrap; }
 @media (max-width: 699px) { #tour-toggle { display: none; } }
 @media (prefers-reduced-motion: reduce) { .tour-hole, .tour-card { transition: none; } }
+
+/* ------------------------------------------------------------ another agent's run, in the Activity list */
+.tag { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; font-size: 12px; line-height: 19px;
+       background: var(--sunk); color: var(--ink-2); border: 1px solid var(--line-2); vertical-align: 1px; }

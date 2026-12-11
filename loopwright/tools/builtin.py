@@ -372,6 +372,7 @@ def default_registry() -> Registry:
     from loopwright.scheduler import scheduler_tools
     from loopwright.tools.browser import browser_tool
     from loopwright.tools.delegate import delegate_tool
+    from loopwright.tools.discovery import run_tool_script_tool, search_tools_tool
     from loopwright.tools.shell import shell_tool
     from loopwright.tools.web_search import web_search_tool
     return Registry([
@@ -438,4 +439,6 @@ def default_registry() -> Registry:
              "triage or research-digest) and return its result. Use name 'list' to see what exists.",
              _obj({"name": _S, "input": {**_S, "description": "the text the workflow works on, if it takes any"}}, ["name"]),
              run_workflow, stage="workflow"),
+        search_tools_tool(),          # offered only with Options.tool_search (deferred loading)
+        run_tool_script_tool(),       # offered only with Options.code_mode
     ])

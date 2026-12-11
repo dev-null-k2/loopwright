@@ -22,33 +22,6 @@ from loopwright.tools.browser import find_chrome
 ROOT = PACKAGE_DIR.parent
 
 
-@pytest.fixture
-def server(tmp_path, monkeypatch):
-    monkeypatch.setenv("LOOPWRIGHT_PROVIDER", "scripted")
-    app = App(tmp_path / "srv")
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{httpd.server_address[1]}"
-
-    def call(path, body=None, method=None, headers=None):
-        request = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None,
-                                         method=method or ("POST" if body is not None else "GET"),
-                                         headers={"content-type": "application/json", **(headers or {})})
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return response.status, response.read().decode()
-        except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode()
-
-    def chat(message, **extra):
-        _, text = call("/api/chat", {"message": message, "options": {"fast": True, "search": "demo"}, **extra})
-        rows = [json.loads(line[6:]) for line in text.split("\n\n") if line.startswith("data: ")]
-        return [r for r in rows if r["type"] == "event"], next(r for r in rows if r["type"] == "done")
-
-    yield app, call, chat
-    httpd.shutdown()
-
-
 def test_chat_streams_every_event_then_the_result_and_the_run_can_be_fetched_for_replay(server):
     app, call, chat = server
     events, done = chat("What's 18% of 2450?", session="s1")

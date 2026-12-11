@@ -115,6 +115,11 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
         from loopwright.memory import skills as sk
         save = sk.save_draft if skill.get("draft") else sk.save_skill
         save(agent.home, skill["name"], skill["description"], skill["triggers"], skill["body"], skill.get("meta", {}))
+    if setup.get("hooks"):                             # your hooks.json; each hook is a line of Python, run with this interpreter
+        from loopwright import hooks as hk
+        table = {event: [{"matcher": g.get("matcher", ""), "hooks": [{"type": "command", "command": hk.python_command(g["python"])}]}
+                         for g in groups] for event, groups in setup["hooks"].items()}
+        (agent.home / "hooks.json").write_text(json.dumps({"hooks": table}), encoding="utf-8")
     workspace = agent.home / "workspace"
     for name, text in setup.get("files", {}).items():
         workspace.mkdir(parents=True, exist_ok=True)

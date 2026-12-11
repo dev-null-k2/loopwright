@@ -19,6 +19,7 @@
     loopwright telegram | discord | slack | whatsapp     talk to the agent from a chat app
     loopwright export [id]     write a turn as OpenTelemetry (OTLP) JSON, or send it to a collector
     loopwright share [id]      a turn as one HTML file anyone can open and play (--gif: an animated GIF too)
+    loopwright search <words>  search every earlier conversation
     loopwright mcp [--http]    serve over MCP on stdio or HTTP (for Claude Code and other clients)
 """
 
@@ -1033,6 +1034,71 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_search(args: argparse.Namespace) -> int:
+    from loopwright.memory.store import Store
+    store = Store(home_dir())
+    hits, how = store.search_history(" ".join(args.words), k=args.limit)
+    store.close()
+    if not hits:
+        print("Nothing in your earlier conversations matches.")
+        return 0
+    for h in hits:
+        print(f"{h['when']}  {h['session']}  {h['turn_id']}\n  you: {h['asked'][:120]}\n  it:  {h['answered'][:120]}")
+    print(f"\n{len(hits)} exchange(s), {'ranked by BM25 (SQLite FTS5)' if how == 'fts5' else 'by word match'}. "
+          "Replay one with: loopwright replay <turn id>")
+    return 0
+
+
+HOOK_EXAMPLE = {"hooks": {
+    "PreToolUse": [{"matcher": "run_command", "hooks": [{"type": "command",
+                    "command": "grep -q 'rm -rf' && { echo 'no rm -rf, please' >&2; exit 2; } || exit 0"}]}],
+    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "cat >> ~/.loopwright/tool-log.jsonl"}]}]}}
+
+
+def cmd_hooks(args: argparse.Namespace) -> int:
+    from loopwright import hooks as hk
+    from loopwright.events import Recorder
+    home = home_dir()
+    path = home / "hooks.json"
+    if args.action == "example":
+        print(json.dumps(HOOK_EXAMPLE, indent=2))
+        print(f"\nSave it as {path}. Exit 2 stops the step and stderr is the reason; see `loopwright learn hooks`.")
+        return 0
+    table = hk.load(home)
+    for problem in hk.problems(home):
+        print(f"! {problem}")
+    if args.action == "test":
+        event = args.event or "PreToolUse"
+        if event not in hk.EVENTS:
+            print(f"{event} is not one of: {', '.join(hk.EVENTS)}")
+            return 1
+        sample = {"UserPromptSubmit": {"prompt": "hello"},
+                  "PreToolUse": {"tool_name": args.tool, "tool_input": json.loads(args.input or "{}"), "tool_use_id": "test"},
+                  "PostToolUse": {"tool_name": args.tool, "tool_input": json.loads(args.input or "{}"), "tool_use_id": "test",
+                                  "tool_response": {"ok": True}},
+                  "Stop": {"stop_hook_active": False, "last_assistant_message": "Done."}}[event]
+        rec = Recorder("hooks-test")
+        said = hk.Hooks(home, "test").run(event, rec, sample, tool=args.tool if "Tool" in event else "")
+        if not said.ran:
+            print(f"No {event} hook{f' matches {args.tool}' if 'Tool' in event else ''} in {path}.")
+            return 0
+        for e in rec.events:
+            d = e.data
+            print(f"{e.title}\n  command: {d['command']}\n  exit {d['exit_code']}" + (f"; stderr: {d['stderr']}" if d["stderr"] else "")
+                  + (f"; stdout: {d['stdout'][:200]}" if d["stdout"] else ""))
+        print("Blocked: " + said.reason if said.blocked else "Not blocked" + (f" (said {said.decision})" if said.decision else ""))
+        return 2 if said.blocked else 0
+    if not table:
+        print(f"No hooks. Write {path} (`loopwright hooks example` prints one to start from).")
+        return 0
+    print(f"Hooks in {path}:")
+    for event, groups in table.items():
+        for group in groups:
+            for hook in group.get("hooks", []):
+                print(f"  {event:<16} {group.get('matcher') or '*':<22} {hook.get('command', '')}")
+    return 0
+
+
 def cmd_share(args: argparse.Namespace) -> int:
     from loopwright import share
     try:
@@ -1173,6 +1239,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="write to a file instead of printing")
     p.add_argument("--otlp", metavar="URL", help="POST to an OTLP/HTTP collector, e.g. http://localhost:4318")
     p.set_defaults(fn=cmd_export)
+
+    p = sub.add_parser("search", help="search every earlier conversation by words")
+    p.add_argument("words", nargs="+")
+    p.add_argument("--limit", type=int, default=8)
+    p.set_defaults(fn=cmd_search)
+
+    p = sub.add_parser("hooks", help="your hooks: commands run before and after tools, on each message, and at the end")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "example", "test"])
+    p.add_argument("event", nargs="?", help="test: UserPromptSubmit, PreToolUse, PostToolUse or Stop")
+    p.add_argument("--tool", default="run_command", help="test: the tool name to match")
+    p.add_argument("--input", help="test: the tool's arguments as JSON")
+    p.set_defaults(fn=cmd_hooks)
 
     p = sub.add_parser("share", help="a turn as one HTML file anyone can open and play, with a GIF button")
     p.add_argument("turn_id", nargs="?", default="last")

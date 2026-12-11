@@ -143,7 +143,7 @@ def check(reply: str, context: list[str], outputs: list[tuple[str, str]], ran: s
             if float(value) > SMALL and value not in known:
                 findings.append(Finding("number", value, "no tool returned it and it is not in the message or the prompt"))
     for label, pattern, tools in CLAIMS:
-        found = pattern.search(reply)
+        found = next((m for m in pattern.finditer(reply) if reply[:m.start()].count('"') % 2 == 0), None)   # not inside a quotation
         if found and not tools & ran:
             findings.append(Finding("claim", found.group(0), f"the reply says it {label}, but no {' or '.join(sorted(tools))} "
                                                               "call succeeded this turn"))

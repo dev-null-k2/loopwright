@@ -89,6 +89,10 @@ def root_cause(events: list[Any], checks: list[dict[str, Any]], ok: bool, option
         r = refused[0]
         reason = str(_get(r, "data", {}).get("reason", ""))
         tool = _get(r, "data", {}).get("tool", "a tool")
+        if reason.startswith("a hook blocked it"):
+            return answer("your hooks", f"{tool} was blocked by a PreToolUse hook: {reason[len('a hook blocked it: '):]}",
+                          "nothing to fix if the hook is right: it is your own rule, from hooks.json. If it is wrong, change "
+                          "the hook", [*[h for h in find("hook.run") if _get(h, "status") == "blocked"][:1], r], expected=True)
         if "untrusted" in reason or "locked" in reason or "deny" in reason:
             return answer("tool gate", f"{tool} was blocked: {reason}",
                           "nothing to fix: this is the safety policy working. Content from outside asked for an action with outside "

@@ -226,6 +226,7 @@ export const api = {
   async transcript(id) { return (await getJSON(`api/sessions/${encodeURIComponent(id)}`)).messages; },
   async runs() { return demo ? demo.runs.filter((r) => !r.lesson || r.main).map((r) => r.summary) : (await getJSON(`api/runs${this.q()}`)).runs; },
   importRuns(payload) { return demo ? Promise.resolve({ error: "The recorded demo cannot read files. Run it in this browser, or install Loopwright." }) : soft("api/runs/import", { ...payload, space: this.space }); },
+  async searchHistory(q) { return demo ? { hits: [], how: "" } : getJSON(`api/history/search?q=${encodeURIComponent(q)}${this.q() ? `&space=${this.space}` : ""}`); },
   async foundRuns() { return demo || python ? { found: [] } : getJSON("api/runs/found"); },
   async run(id) { return demo ? demo.runs.find((r) => r.turn.turn_id === id) : getJSON(`api/runs/${id}${this.q()}`); },
   resetClassroom() { return demo ? null : post("api/classroom/reset", {}); },

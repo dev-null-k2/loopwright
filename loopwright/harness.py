@@ -46,6 +46,7 @@ from loopwright import diagnose, grounding, guardrails, patterns, receipt
 from loopwright import workflows as wf
 from loopwright.config import Options, home_dir
 from loopwright.events import Event, Live, Recorder, Sink, new_id, write_trace
+from loopwright.hooks import Hooks
 from loopwright.loop import LoopResult, run_loop
 from loopwright.memory import embedders
 from loopwright.memory import gate as gate_mod
@@ -117,6 +118,9 @@ class _Turn:
     opened: list[tuple[dict[str, Any], str, list[dict[str, Any]]]] = field(default_factory=list)   # (subject, name matched, facts)
     cued: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     grounding: list[grounding.Finding] = field(default_factory=list)   # what the reply says that nothing this turn supports
+    hooks: Hooks | None = None         # your commands from hooks.json (loopwright/hooks.py)
+    hook_context: str = ""             # what a UserPromptSubmit hook printed, added to the prompt
+    held: bool = False                 # a UserPromptSubmit hook stopped the message: no loop, nothing saved
 
 
 class Agent:
@@ -157,13 +161,15 @@ class Agent:
         t.channel, t.tools.origin, t.trigger = channel, origin, trigger
         try:
             self._arrive(t)             # steps 0-2
-            command = wf.COMMAND.match(t.message.strip())
-            if command:
-                self._run_workflow(t, command.group(1), command.group(2))   # the code decides the path
-            else:
-                self._prepare(t)        # steps 3-8
-                self._run_loop(t)       # step 9: the model decides the path
-                self._review(t)         # step 10
+            if not self._prompt_hooks(t):                                   # your UserPromptSubmit hooks can stop it here
+                command = wf.COMMAND.match(t.message.strip())
+                if command:
+                    self._run_workflow(t, command.group(1), command.group(2))   # the code decides the path
+                else:
+                    self._prepare(t)        # steps 3-8
+                    self._run_loop(t)       # step 9: the model decides the path
+                    self._review(t)         # step 10
+                    self._stop_hooks(t)     # your Stop hooks can send it round once more
             self._guard_reply(t)        # steps 11-12
         except ModelError as exc:
             self._fail(t, exc)
@@ -190,6 +196,7 @@ class Agent:
         try:
             self._run_loop(t)
             self._review(t)
+            self._stop_hooks(t)
             self._guard_reply(t)
         except ModelError as exc:
             self._fail(t, exc)
@@ -207,6 +214,8 @@ class Agent:
             + ([] if options.tool_search else ["search_tools"]) + ([] if options.code_mode else ["run_tool_script"])
         registry = self.registry.without(off)
         gate = ToolGate(registry, tools, options, rec, state, approver)
+        hooks = Hooks(self.home, session, cwd=str(self.home / "workspace"))
+        gate.hooks = hooks or None
         if options.tool_search:                  # only a few schemas in the prompt; the rest load on request
             state.deferred = {n for n in registry.names() if n not in ALWAYS}
             tools.catalog = lambda: [(n, registry.get(n).description) for n in sorted(state.deferred - state.loaded)]
@@ -214,7 +223,7 @@ class Agent:
         if options.code_mode:
             scripted_calls = iter(range(1, 10_000))
             tools.call_tool = lambda name, args: gate.execute(f"script-{next(scripted_calls)}", name, args)
-        t = _Turn(message, session, options, rec, gateway, state, tools, registry, gate, time.perf_counter())
+        t = _Turn(message, session, options, rec, gateway, state, tools, registry, gate, time.perf_counter(), hooks=hooks or None)
         tools.small = gateway.small
         tools.spawn = lambda task, n: self._spawn(t, task, n)
         tools.worker = lambda **kw: self._work(t, **kw)
@@ -290,14 +299,16 @@ class Agent:
         built = ctx_mod.build(t.message, summary=summary, history=history, skills=skills,
                               active=[s for s, _ in matched], memories=t.memories,
                               tool_schemas=t.gate.schemas(), now=self.now(), guardrails=opts.guardrails,
-                              identity=ctx_mod.load_identity(self.home), memory=memory, deferred=deferred)
+                              identity=ctx_mod.load_identity(self.home), memory=memory, deferred=deferred,
+                              hook_context=t.hook_context)
         # 8 ---- planner (optional)
         if opts.pattern == "plan":
             plan = patterns.make_plan(t.gateway, built.system, built.messages, rec)
             built = ctx_mod.build(t.message, summary=summary, history=history, skills=skills,
                                   active=[s for s, _ in matched], memories=t.memories,
                                   tool_schemas=t.gate.schemas(), now=self.now(), guardrails=opts.guardrails, plan=plan,
-                                  identity=ctx_mod.load_identity(self.home), memory=memory, deferred=deferred)
+                                  identity=ctx_mod.load_identity(self.home), memory=memory, deferred=deferred,
+                                  hook_context=t.hook_context)
         t.system, t.messages = built.system, built.messages
         if opts.chaos_fabricate:                 # failure lab: a model that hides a failed tool and guesses instead
             t.system += FABRICATE
@@ -433,7 +444,7 @@ class Agent:
             t.state.private_read = True
         return facts + episodes
 
-    def _run_loop(self, t: _Turn) -> None:
+    def _run_loop(self, t: _Turn, start: int | None = None) -> None:
         def checkpoint(step: int, messages: list[Message]) -> None:
             self.store.save_checkpoint(t.rec.turn_id, step, {
                 "message": t.message, "session": t.session, "options": t.options.to_dict(),
@@ -444,10 +455,34 @@ class Agent:
                        src="model", data={"step": step, "messages": len(messages)})
 
         t.loop = run_loop(t.gateway, t.system, t.messages, t.registry, t.gate, t.rec, t.options,
-                          start=t.resumed_from + 1,
+                          start=start or t.resumed_from + 1,
                           before_call=lambda messages: ctx_mod.trim_seen(messages, t.rec),
                           after_step=checkpoint)
         t.reply = t.loop.text
+
+    def _prompt_hooks(self, t: _Turn) -> bool:
+        """Your UserPromptSubmit hooks see the message before anything else does. True when one stopped it."""
+        if not t.hooks:
+            return False
+        said = t.hooks.run("UserPromptSubmit", t.rec, {"prompt": t.message})
+        if said.blocked:
+            t.held = True
+            t.reply = f"A hook in your hooks.json stopped this message before it reached the model: {said.reason}"
+            t.loop = LoopResult(t.reply, 0, "hook")
+            return True
+        t.hook_context = said.context
+        return False
+
+    def _stop_hooks(self, t: _Turn) -> None:
+        """Your Stop hooks read the answer before it leaves. One that blocks sends the loop round again with its reason
+        as the next instruction, once per turn: a hook that always blocks cannot keep the agent looping."""
+        if not t.hooks or not t.loop:
+            return
+        said = t.hooks.run("Stop", t.rec, {"stop_hook_active": False, "last_assistant_message": t.reply})
+        if not said.blocked:
+            return
+        t.messages.append({"role": "user", "content": f"[hook] {said.reason}"})
+        self._run_loop(t, start=t.loop.iterations + 1)
 
     def _review(self, t: _Turn) -> None:
         if t.options.pattern != "reflect":
@@ -492,7 +527,9 @@ class Agent:
         outputs += [(e.data.get("id", ""), str(e.data.get("output", ""))) for e in t.rec.find("workflow.node")]
         ran = {x["name"] for x in t.state.log if x["ok"]}
         ran |= {str(m.get("name", "")) for m in t.messages[here:] if m.get("role") == "tool" and not m.get("is_error")}  # a resumed turn's earlier calls
-        claims = [c for c in grounding.CLAIMS if c[1].search(t.reply)]
+        if t.held:
+            return                               # the reply is the harness's own words, quoting your hook
+        claims = [c for c in grounding.CLAIMS if any(t.reply[:m.start()].count('"') % 2 == 0 for m in c[1].finditer(t.reply))]
         if not t.state.log and not claims:
             return                               # no tool in play and nothing claimed: nothing to check against
         t.grounding = grounding.check(t.reply, [t.message, t.system, *earlier], outputs, ran, bool(t.state.log))
@@ -534,7 +571,7 @@ class Agent:
         # 12 ---- reply
         rec.emit("reply.send", "reply", "Reply sent", "The answer leaves through the gateway it came in by.",
                  src="guard_out", status="ok" if t.ok else "error", data={"reply": t.reply})
-        if t.ok:
+        if t.ok and not t.held:
             # 13 ---- save the exchange
             self.store.add_message(t.session, "user", t.message, rec.turn_id)
             self.store.add_message(t.session, "assistant", t.reply, rec.turn_id)
@@ -736,7 +773,7 @@ class Agent:
         ungrounded = [f for e in t.rec.find("guard.output") for f in e.data.get("findings", []) if f["kind"] == "citation"]
         return [
             {"check": "replied", "pass": bool(t.reply.strip()) and t.ok, "note": "" if t.ok else "the model could not answer"},
-            {"check": "loop ended by answering", "pass": bool(t.loop and t.loop.stop in ("answered", "workflow")),
+            {"check": "loop ended by answering", "pass": bool(t.loop and t.loop.stop in ("answered", "workflow", "hook")),
              "note": t.loop.stop if t.loop else "no loop ran"},
             {"check": "within budget", "pass": t.gateway.tokens <= t.options.token_budget and t.state.calls <= t.options.max_tool_calls,
              "note": f"{t.gateway.tokens:,} tokens, {t.state.calls} tool call(s)"},

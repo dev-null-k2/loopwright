@@ -689,6 +689,9 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 return self._json(app.overview())
             if path == "/api/tools":
                 return self._json(app.tools())
+            if path == "/api/history/search":
+                hits, how = app.agent.store.search_history(parse_qs(url.query).get("q", [""])[0], k=12)
+                return self._json({"hits": hits, "how": how})
             if path == "/api/sessions":
                 return self._json({"sessions": app.agent.store.sessions()})
             if path.startswith("/api/sessions/"):

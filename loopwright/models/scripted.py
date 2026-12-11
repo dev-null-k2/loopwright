@@ -170,7 +170,8 @@ def _turn(messages: list[Message]) -> tuple[str, list[Result], str]:
         except (json.JSONDecodeError, TypeError):
             data = {"text": raw}
         results.append(Result(m.get("name", ""), data, raw, bool(m.get("is_error"))))
-    return str(messages[index]["content"]) if messages else "", results, critic
+    request = str(messages[index]["content"]) if messages else ""
+    return request.removeprefix("[hook] "), results, critic       # a Stop hook's message: what it asked for is the request
 
 
 def _said(messages: list[Message]) -> list[str]:
@@ -282,6 +283,13 @@ def _classify(c: str) -> Intent:
          or re.search(r"^(?:what(?:'s| is) (?:better|the tradeoff)[:,]?\s+)?(.+?)\s+(?:vs\.?|versus)\s+(.+?)[?.!]*$", c, re.I))
     if m:
         return Intent("compare", c, {"a": _topic(m.group(1)), "b": _topic(m.group(2))})
+    m = (re.search(r"what did (?:we|i|you) (?:talk|chat|speak|discuss|say|decide|agree)(?:\s+\w+)? (?:about|on|regarding)\s+(.+?)[?.!]*$", c, re.I)
+         or re.search(r"(?:search|look through|check) (?:my |our )?(?:chat history|history|past (?:chats|conversations|sessions)|"
+                      r"old (?:chats|conversations)|earlier (?:chats|conversations))(?: for)?\s+(.+?)[?.!]*$", c, re.I)
+         or re.search(r"when did (?:i|we) (?:mention|talk about|bring up|ask about)\s+(.+?)[?.!]*$", c, re.I)
+         or re.search(r"(?:find|show me) (?:the |our )?(?:conversation|chat) (?:about|where we (?:discussed|talked about)|on)\s+(.+?)[?.!]*$", c, re.I))
+    if m:
+        return Intent("history", c, {"query": m.group(1).strip()})
     m = (re.search(r"what do you (?:know|remember) about\s+(.+?)[?.!]*$", c, re.I)
          or re.search(r"^who is\s+([A-Z]\w+)[?.!]*$", c)
          or re.search(r"what does\s+([A-Z]\w+)\s+(?:prefer|like|want)", c)
@@ -570,6 +578,19 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
 
     if kind == "schedule":
         return _schedule(s, env, results)
+
+    if kind == "history":
+        if not env.has("search_history"):
+            return _kb(Intent("kb", intent.clause, {"query": s["query"]}), results)
+
+        def say(d: dict) -> str:
+            hits = d.get("hits", [])
+            if not hits:
+                return f"I searched every earlier conversation for \"{s['query']}\" and found nothing."
+            lines = [f"- {h['when']}: you asked \"{h['asked'][:140]}\"" + (f"; I answered \"{h['answered'][:160]}\"" if h["answered"] else "")
+                     for h in hits[:3]]
+            return f"From earlier conversations about \"{s['query']}\":\n" + "\n".join(lines)
+        return _single(results, _call("search_history", query=s["query"]), say)
 
     if kind == "recall":
         about = s["about"]
@@ -1149,7 +1170,7 @@ class ScriptedProvider:
             "smalltalk": "Reply directly; no tools needed.", "capabilities": "Describe what I can do.",
             "task_add": "Save the prompt with its schedule, after the user approves.", "task_list": "List the scheduled tasks.",
             "task_cancel": "Cancel the task.", "shell": "Ask for approval, then run the command in the sandbox.",
-            "workflow": "Run the named workflow and report its result.",
+            "workflow": "Run the named workflow and report its result.", "history": "Search the earlier conversations.",
             "browse": "Hand the task to a browser worker, after approval, and report its summary.",
         }
         lines = [f"{i}. {steps[intent.kind]}" for i, intent in enumerate(parse_intents(user), 1)]

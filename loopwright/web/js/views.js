@@ -654,6 +654,7 @@ export function createActivity(actions) {
           h("tbody", {}, o.advice.map((a) => h("tr", {}, h("td", {}, h("b", {}, ADVICE[a.kind] || a.kind), h("div", { class: "hint" }, a.how)),
             h("td", { class: "n" }, a.turns), h("td", { class: "n" }, a.tokens ? fmt(a.tokens) : "time"))))),
         h("p", { class: "note" }, "Read from every turn's receipt and context step (loopwright/diagnose.py). The estimates are rough: they say which lever matters, not the exact bill.")) : null,
+      api.static ? null : searchBox(),
       h("h2", {}, "Every run"),
       runs.length ? h("table", { class: "grid" },
         h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Message"), h("th", {}, "Model"), h("th", { class: "n" }, "Steps"), h("th", { class: "n" }, "Tokens"), h("th", {}, ""))),
@@ -663,6 +664,26 @@ export function createActivity(actions) {
           h("td", { class: "n" }, r.steps), h("td", { class: "n" }, fmt(r.tokens)), h("td", { class: r.ok ? "pass" : "fail" }, r.ok ? "" : "failed"))))) :
         h("p", { class: "note" }, "No runs yet. Send a message in the cockpit."),
       await importPanel());
+  }
+
+  // Every earlier conversation, by its words (a full-text index over every message).
+  function searchBox() {
+    const out = h("div", { role: "status" });
+    const input = h("input", { type: "search", placeholder: "Search every conversation, e.g. Atlas migration", "aria-label": "Search every conversation" });
+    const run = async () => {
+      if (!input.value.trim()) return put(out);
+      const r = await api.searchHistory(input.value.trim());
+      put(out, r.hits.length ? h("ul", { class: "hits" }, r.hits.map((x) => h("li", {},
+        h("span", { class: "hint" }, `${x.when} · `), h("b", {}, x.asked.slice(0, 120)),
+        h("div", { class: "hint" }, x.answered.slice(0, 200)),
+        x.turn_id ? h("button", { class: "linkish", onclick: () => actions.replayRun(x.turn_id) }, "Replay that turn") : null)))
+        : h("p", { class: "hint" }, "Nothing matches."));
+    };
+    return h("form", { class: "editor", style: "margin:18px 0", onsubmit: (e) => { e.preventDefault(); run(); } },
+      h("h2", {}, "Search every conversation"),
+      h("div", { class: "row" }, input, h("button", { type: "submit" }, "Search")),
+      h("p", { class: "hint" }, "Every message is in a full-text index (SQLite FTS5). The agent uses the same search when you ask \"what did we talk about regarding…\"."),
+      out);
   }
 
   // Another agent's runs, on this board: a Claude Code session, a Codex rollout, or OpenTelemetry spans.

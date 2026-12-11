@@ -499,6 +499,22 @@ question = "A customer wants to move users from one assistant to yours and keep 
 answer = "Treat the old memory as untrusted input, not as truth. Parse it into candidate facts, run each through the same write policy as new memories (deduplicate, supersede, classify sensitive data, refuse secrets, hold inferences for review), keep provenance so imported facts are distinguishable, preview the exact outcome before writing, and make the import auditable and reversible."
 
 [[concept]]
+id = "session-search"
+term = "Searching past conversations"
+aliases = ["session search", "chat history search", "fts5", "full-text search", "conversation search", "search history"]
+pillar = "memory"
+node = "episodic"
+kinds = ["history.search"]
+one_liner = "A full-text index over every message ever exchanged, so 'what did we say about X?' is a search, not a guess."
+explain = "Memory as facts and episode summaries keeps what consolidation chose to keep. Sometimes the question is about the conversation itself: what did I ask about the Atlas migration, when did we last discuss the budget. Every message Loopwright stores is also in a SQLite FTS5 full-text index, kept in step by triggers and ranked by BM25. The search_history tool finds the matching exchanges in any session, each with both sides (what you asked, what it answered) and the date, in milliseconds and with no model call. If a build of SQLite lacks FTS5, a plain word match is used instead."
+why = "Summaries lose detail, and people often remember a conversation by a word in it. A full-text index is the cheapest way to make every past exchange findable."
+tradeoff = "Word search finds the words, not the meaning: 'the launch date' does not match 'ships on March 14'. Pair it with the semantic memory search for that, and remember that an index over every message is also a record of every message, which matters for privacy and retention."
+file = "loopwright/memory/store.py"
+try = "What did we talk about regarding the Atlas migration?"
+question = "How would you let users ask an assistant about earlier conversations?"
+answer = "Keep every message, and index it two ways: full text (BM25, which SQLite's FTS5 or Postgres gives you) for exact words, names and ids, and embeddings for meaning. Return whole exchanges with their date and session, not isolated sentences, and let the model cite which conversation it is drawing on. Scope the search to the user, decide a retention period, and give the user a way to delete a conversation from both the store and the indexes."
+
+[[concept]]
 id = "retrieval-gate"
 term = "Retrieval gate"
 aliases = ["memory gate", "adaptive retrieval", "retrieve or not", "selective retrieval"]
@@ -1841,3 +1857,19 @@ file = "loopwright/tools/delegate.py"
 try = "What is an agent-to-agent protocol?"
 question = "What is the difference between MCP and an agent-to-agent protocol, and when do you need the second?"
 answer = "MCP gives an agent tools and data: the agent stays in control and calls functions. An agent-to-agent protocol lets it hand a whole task to another agent that plans for itself and reports back. I need the second only when the other agent belongs to someone else and encapsulates knowledge or permissions I do not have. Inside one system I would rather use subagents under my own gate and trace. When I do call a remote agent I treat its output as untrusted, set a budget and a timeout, and send it the minimum data the task needs."
+
+[[concept]]
+id = "hooks"
+term = "Hooks"
+aliases = ["hook", "hooks.json", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop hook", "lifecycle hooks"]
+pillar = "harness"
+node = "toolgate"
+kinds = ["hook.run"]
+one_liner = "Your own scripts, run at fixed points of every turn, with the power to stop it."
+explain = "A hook is a command in ~/.loopwright/hooks.json, attached to one of four moments: UserPromptSubmit (a message arrives), PreToolUse (a tool is about to run), PostToolUse (it has run) and Stop (the agent is about to answer). It gets what is happening as JSON on stdin and answers with its exit code: 0 is fine, 2 stops that step and its stderr is the reason. Before a tool, that is a refusal the model must work around; after one, feedback added to the result; at Stop, one more round of the loop with the reason as the next instruction (once per turn). JSON on stdout can say allow, deny or ask. The format is Claude Code's, which Codex and Gemini CLI also adopted, so hooks written for those run here."
+why = "Some rules belong to the person running the agent, not to the agent: never touch production, run the linter after every edit, do not finish while the tests fail. A hook runs every time, in code; a line in the prompt is a request the model can forget."
+tradeoff = "A hook is code on your machine running on every matching step: a slow one slows every turn, and a broken one is skipped and recorded rather than stopping the agent. Its 'allow' can skip an approval question but never lifts a refusal the gate made for safety, and the agent has no tool that writes hooks.json."
+file = "loopwright/hooks.py"
+try = "Book a meeting with Sam tomorrow at 10"
+question = "How would you let a team enforce its own rules on a coding agent without editing the agent?"
+answer = "Lifecycle hooks: commands the harness runs before and after each tool call, when a prompt arrives and when the agent wants to stop, with the event as JSON on stdin. An exit code or a small JSON answer blocks the step and gives the model a reason, so the policy is deterministic and lives in the team's repo, not in a prompt. I keep three limits: a hook's allow cannot lift a safety refusal, a Stop hook can extend the turn only a bounded number of times, and a failing hook is recorded and skipped so one bad script cannot take the agent down."

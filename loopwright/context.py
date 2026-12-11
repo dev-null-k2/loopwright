@@ -164,7 +164,8 @@ def load_identity(home) -> str:
 
 def build(message: str, *, summary: str, history: list[Message], skills: list[Skill], active: list[Skill],
           memories: list[Hit], tool_schemas: list[dict[str, Any]], now: dt.datetime, guardrails: bool = True,
-          plan: str = "", identity: str = IDENTITY, memory: MemoryView | None = None, deferred: list[str] | None = None) -> Context:
+          plan: str = "", identity: str = IDENTITY, memory: MemoryView | None = None, deferred: list[str] | None = None,
+          hook_context: str = "") -> Context:
     """Assemble the system prompt section by section and count each one."""
     sections = [Section("identity", identity, "standing instructions; identical every turn, so it caches well"),
                 Section("now", f"## Now\nToday is {now.strftime('%A')}, {now.strftime('%Y-%m-%d')}. "
@@ -211,6 +212,9 @@ def build(message: str, *, summary: str, history: list[Message], skills: list[Sk
         sections.append(Section("tools on request", "## Tools on request\nThese tools exist but are not loaded: call search_tools "
                                 "with what you need (or a name) to load them.\n" + ", ".join(deferred),
                                 "deferred loading: one line of names instead of every schema"))
+    if hook_context:
+        sections.append(Section("hook context", "## Context from your hooks\n" + hook_context,
+                                "printed by a UserPromptSubmit hook in your hooks.json for this message"))
     if guardrails:
         sections.append(Section("safety", "## Untrusted content\n" + SAFETY, "tells the model how to read fenced content"))
     system = "\n\n".join(s.text for s in sections)

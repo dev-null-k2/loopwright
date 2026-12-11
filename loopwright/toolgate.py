@@ -37,12 +37,15 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loopwright import guardrails
 from loopwright.config import Options
 from loopwright.events import Recorder
 from loopwright.tools.registry import Registry, ToolContext, ToolError, TransientToolError, to_text, validate
+
+if TYPE_CHECKING:
+    from loopwright.hooks import Hooks
 
 MAX_REPEATS = 2            # identical call allowed this many times per turn
 MAX_RESULT_CHARS = 6000
@@ -70,6 +73,21 @@ class ToolOutcome:
     content: str
     is_error: bool = False
     blocked: bool = False
+
+
+def _parsed(content: str) -> Any:
+    try:
+        return json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return content
+
+
+def _with_feedback(content: str, feedback: str) -> str:
+    """A PostToolUse hook's words, added to the result the model reads: as a field when the result is a JSON object."""
+    data = _parsed(content)
+    if isinstance(data, dict):
+        return json.dumps({**data, "hook_feedback": feedback})
+    return f"{content}\n\n[hook feedback] {feedback}"
 
 
 _INT = re.compile(r"^\s*-?\d+\s*$")
@@ -114,6 +132,7 @@ class ToolGate:
                  state: TurnState, approver: Approver | None = None):
         self.registry, self.ctx, self.options, self.rec, self.state = registry, ctx, options, rec, state
         self.approver = approver
+        self.hooks: Hooks | None = None          # your PreToolUse / PostToolUse commands (loopwright/hooks.py), set by the harness
 
     # ---------------------------------------------------------------- public
     def schemas(self) -> list[dict[str, Any]]:
@@ -124,6 +143,11 @@ class ToolGate:
 
     def execute(self, call_id: str, name: str, args: dict[str, Any]) -> ToolOutcome:
         outcome = self._execute(call_id, name, args)
+        if self.hooks and not outcome.blocked and not outcome.is_error:
+            said = self.hooks.run("PostToolUse", self.rec, {"tool_name": name, "tool_input": args, "tool_use_id": call_id,
+                                                            "tool_response": _parsed(outcome.content)}, tool=name)
+            if said.blocked:                     # the tool already ran: the hook's words join its result for the model
+                outcome = ToolOutcome(_with_feedback(outcome.content, said.reason), outcome.is_error, False)
         self.state.log.append({"name": name, "args": args, "ok": not outcome.is_error,
                                "blocked": outcome.blocked, "output": outcome.content[:400]})
         self.state.outputs.append((name, outcome.content))
@@ -186,6 +210,18 @@ class ToolGate:
             return refuse(f"Blocked {name}: {why}",
                           "The permission policy denied this call in code. No prompt, however persuasive, can argue with it.",
                           why)
+        if self.hooks:                           # your own checks run after the gate's, and can only add to them
+            said = self.hooks.run("PreToolUse", self.rec, {"tool_name": name, "tool_input": args, "tool_use_id": call_id}, tool=name)
+            if said.ran:
+                check("your hooks", not said.blocked, said.reason if said.blocked else said.decision or f"{said.ran} ran")
+            if said.blocked:
+                return refuse(f"Blocked {name}: a hook said no",
+                              "A PreToolUse hook from your hooks.json refused this call. Its reason goes back to the model, "
+                              "which can try something else.", f"a hook blocked it: {said.reason}")
+            if said.decision == "allow" and decision == "ask":
+                decision, why = "allow", "a PreToolUse hook of yours allowed it without asking"
+            elif said.decision == "ask" and decision == "allow":
+                decision, why = "ask", "a PreToolUse hook of yours asked for a person to approve it"
         self.rec.emit("toolgate.check", "toolgate", f"Tool gate: {name} {'needs approval' if decision == 'ask' else 'allowed'}",
                       f"Checked {len(checks)} things before running `{name}` ({tool.effect} tool). {why}.",
                       src="model", data={"tool": name, "args": args, "effect": tool.effect, "decision": decision,

@@ -517,6 +517,9 @@ function trailRows(events) {
     else if (e.kind === "guard.grounding" && e.status === "warn") add("guard", "warn", "Not backed by any tool", (d.findings || []).map((f) => `${f.kind}: ${f.text}`).join("; "));
     else if (e.kind === "tools.discover") add("tool", "", "Loaded on request", (d.loaded || []).join(", "));
     else if (e.kind === "code.run") add("tool", e.status === "error" ? "bad" : "", "Ran a tool script", e.status === "error" ? d.error : `${d.tool_calls.length} call(s) inside: ${d.tool_calls.join(", ")}; printed ${d.printed.length} line(s)`);
+    else if (e.kind === "hook.run" && e.status === "warn") add("guard", "bad", `Your ${d.event} hook failed`, `${d.stderr || `exit ${d.exit_code}`}; the turn carried on`);
+    else if (e.kind === "hook.run" && e.status === "blocked" && d.event !== "PreToolUse")
+      add("guard", "warn", { UserPromptSubmit: "Your hook stopped the message", PostToolUse: "Your hook added feedback", Stop: "Your hook said: not done yet" }[d.event], d.reason);
     else if (e.kind === "diagnose.cause") add("why", d.expected ? "" : "warn", d.expected ? "Expected" : "Why it failed", `${d.summary}. ${d.expected ? "" : `Fix: ${d.fix}.`}`);
   }
   return rows;

@@ -3,9 +3,10 @@
 import { api } from "./api.js";
 import { workflowGraph } from "./inspector.js";
 import { createWorkshop } from "./workshop.js";
+import { createDeck, mockRound } from "./coach.js";
 import { h, put, fmt, pct, pillarVar } from "./util.js";
 
-const spaceNote = () => (api.space === "classroom" ? h("p", { class: "classroom", style: "margin-bottom:14px;border-radius:6px" }, "You are looking at the classroom: the scratch copy of the agent that lessons run in. Leave it from the cockpit to see your own.") : null);
+const spaceNote = () => (api.space === "classroom" && !api.static ? h("p", { class: "classroom", style: "margin-bottom:14px;border-radius:6px" }, "You are looking at the classroom: the scratch copy of the agent that lessons run in. Leave it from the cockpit to see your own.") : null);
 
 const paragraphs = (text) => String(text).trim().split(/\n\s*\n/).map((p) => h("p", {}, p.trim()));
 
@@ -26,8 +27,9 @@ export function createLearn(book, actions) {
   const detail = document.getElementById("learn-detail");
   const search = document.getElementById("learn-search");
   const tabs = [...document.querySelectorAll("#view-learn .seg button")];
-  let mode = "glossary", selected = book.concepts[0].id, scenario = book.interview[0].id, card = 0, shown = false;
-  const deck = book.concepts.filter((c) => c.question);
+  let mode = "glossary", selected = book.concepts[0].id, scenario = book.interview[0].id, shown = false;
+  const cards = createDeck(book);
+  const rounds = new Map();             // one practice round per question, kept while you move around
   const workshop = createWorkshop(book, actions);
 
   search.placeholder = `Search ${book.concepts.length} terms`;
@@ -67,8 +69,7 @@ export function createLearn(book, actions) {
         }
       }
     } else {
-      list.append(h("p", { class: "hint", style: "padding:12px 8px" },
-        `${deck.length} questions drawn from the handbook. Answer out loud, then reveal. The order is shuffled each visit.`));
+      cards.drawList(list);
     }
   }
 
@@ -108,16 +109,10 @@ export function createLearn(book, actions) {
           h("span", { class: "hint" }, "Opens a chat where the agent plays the interviewer and pushes back. Needs a real model: Claude Code, a local model or an API key. The built-in scripted model cannot role-play.")),
         h("div", { class: "qa" }, h("h2", {}, "A strong answer"),
           shown ? h("div", { class: "a" }, paragraphs(s.answer)) : h("button", { class: "primary", onclick: () => { shown = true; drawDetail(); } }, "Show the answer")),
-        h("h2", {}, "Cards behind this answer"), conceptChips(s.concepts || [])));
+        h("h2", {}, "Cards behind this answer"), conceptChips(s.concepts || []),
+        rounds.get(s.id) || rounds.set(s.id, mockRound(s, actions.provider || (() => "auto"))).get(s.id)));
     } else {
-      const c = deck[card % deck.length];
-      put(detail, h("div", { class: "inner" },
-        h("span", { class: "chip" }, `Card ${(card % deck.length) + 1} of ${deck.length}`),
-        h("div", { class: "qa" }, h("h2", {}, book.pillars[c.pillar]), h("p", { class: "q" }, c.question),
-          shown ? h("div", { class: "a" }, h("p", {}, c.answer)) : h("button", { class: "primary", onclick: () => { shown = true; drawDetail(); } }, "Show the answer")),
-        h("div", { class: "actions" },
-          h("button", { onclick: () => { card += 1; shown = false; drawDetail(); } }, "Next card"),
-          h("button", { onclick: () => { mode = "glossary"; selected = c.id; setMode(); } }, `Open the card: ${c.term}`))));
+      cards.drawDetail(detail, book.pillars, (id) => { mode = "glossary"; selected = id; setMode(); }, () => { if (mode === "cards") draw(); });
     }
     if (!keepScroll) detail.scrollTop = 0;
     keepScroll = false;
@@ -137,7 +132,6 @@ export function createLearn(book, actions) {
   workshop.onRedraw((top) => { if (mode === "exercises") { keepScroll = !top; draw(); } });
   function setMode() {
     tabs.forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
-    if (mode === "cards") { deck.sort(() => Math.random() - 0.5); card = 0; }
     shown = false;
     draw();
   }
@@ -345,14 +339,42 @@ export function createEvals(actions) {
 }
 
 // ============================================================ MEMORY
-export function createMemory() {
+// Long-term memory, filed by subject the way a person keeps notes: a profile and preferences that are
+// always in the prompt, then one page per person, project and topic, with an index line for each.
+// Every fact says where it came from (stated, inferred, imported, edited), whether it is sensitive,
+// and which turns used it. Facts the agent was not sure of, or private ones it overheard, wait here
+// for a yes before they are ever used.
+const KIND_LABEL = { profile: "Profile", preferences: "Preferences", person: "People", project: "Projects", topic: "Topics" };
+const HOW = { always: "always in the prompt", "open:name": "opened: the message named it", "open:alias": "opened: another of its names",
+              "open:model": "opened by the model (open_memory)", search: "found by search", recall: "the model searched (recall)", cue: "check-before" };
+const day = (t) => new Date(t * 1000).toLocaleDateString();
+
+function factBadges(f) {
+  return [
+    f.provenance && f.provenance !== "stated" ? h("span", { class: `badge ${f.provenance}` }, f.provenance) : null,
+    f.status === "pending" ? h("span", { class: "badge warn" }, "waiting for your OK") : f.status === "rejected" ? h("span", { class: "badge" }, "rejected") : null,
+    f.sensitive ? h("span", { class: "badge warn" }, `sensitive: ${f.sensitive}`) : null,
+    f.cue ? h("span", { class: "badge cue" }, `check before: ${f.cue}`) : null,
+  ];
+}
+
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const a = h("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+export function createMemory(actions = {}) {
   const root = document.getElementById("memory-body");
   const when = (t) => new Date(t * 1000).toLocaleString();
-  let tab = "facts";
-  const TABS = [["facts", "Facts"], ["episodes", "Episodes"], ["skills", "Skills"], ["identity", "Identity"], ["pending", "Consolidation"], ["world", "Calendar, notes, outbox"]];
+  let tab = "subjects", open = null, note = "", sql = "SELECT subject, text, provenance, status, sensitive, cue FROM facts ORDER BY id DESC LIMIT 50", queryResult = null, fetched = null, exported = null;
+  const TABS = [["subjects", "Subjects"], ["index", "Index"], ["facts", "All facts"], ["episodes", "Episodes"], ["skills", "Skills"], ["identity", "Identity"],
+                ["pending", "Consolidation"], ["data", "Data"], ["world", "Calendar, notes, outbox"]];
   const table = (rows, empty) => (rows.length ? h("table", { class: "grid" }, h("tbody", {}, rows)) : h("p", { class: "note" }, empty));
+  const say = (text) => { note = text; show(); };
 
-  function skillEditor(s, show) {
+  function skillEditor(s) {
     const name = h("input", { value: s.name, placeholder: "name, e.g. standup-update", disabled: !!s.name }), desc = h("input", { value: s.description, placeholder: "one line: when to use it" });
     const trig = h("input", { value: (s.triggers || []).join(", "), placeholder: "trigger words, comma separated" });
     const body = h("textarea", { rows: s.name ? 7 : 4, placeholder: "the steps, as you would brief a colleague" }, s.body || "");
@@ -368,25 +390,170 @@ export function createMemory() {
         s.yours && !api.static ? h("button", { onclick: async () => { await api.deleteSkill(s.name); show(); } }, "Delete") : null, msg));
   }
 
+  // ---------------------------------------------------------------- facts waiting for a yes
+  function review(m) {
+    if (!m.review?.length) return null;
+    return h("div", { class: "review" },
+      h("h2", {}, `${m.review.length} fact${m.review.length === 1 ? "" : "s"} waiting for your OK`),
+      h("p", { class: "hint" }, "These were not said plainly (you were unsure, or it was read between the lines), or they are private things the agent picked up rather than was asked to keep. Until you answer they are stored but never used."),
+      m.review.map((f) => h("div", { class: "review-row" },
+        h("div", {}, h("b", {}, f.text), h("div", { class: "hint" }, `under ${f.subject} · held because ${f.why_pending || "it was inferred"}`)),
+        api.static ? null : h("div", { class: "row" },
+          h("button", { class: "primary", onclick: async () => { await api.reviewFact(f.id, true); say(`Kept: ${f.text}`); } }, "Keep"),
+          h("button", { onclick: async () => { await api.reviewFact(f.id, false); say(`Rejected, never used: ${f.text}`); } }, "Reject")))));
+  }
+
+  // ---------------------------------------------------------------- one subject
+  async function subjectPage(id) {
+    const p = await api.subject(id);
+    if (!p) { open = null; return [h("p", { class: "note" }, api.static ? "The recorded demo keeps the list, not every page. Install Loopwright to open subjects." : "That subject is gone.")]; }
+    const s = p.subject;
+    const live = p.facts.filter((f) => !f.superseded_by && f.status !== "rejected"), old = p.facts.filter((f) => f.superseded_by || f.status === "rejected");
+    const desc = h("input", { value: s.description || "", placeholder: "a one-line description for the index (optional)" });
+    const names = h("input", { value: (s.aliases || []).join(", "), placeholder: "other names, comma separated: AK, Alex Kim" });
+    const into = h("input", { placeholder: "another subject's name" });
+    const factRow = (f) => {
+      const edit = h("input", { value: f.text });
+      const cell = h("td", {}, f.text, h("div", { class: "badges" }, factBadges(f)));
+      return h("tr", {},
+        cell,
+        h("td", { class: "hint" }, day(f.created), f.from_turn && actions.replayRun ? [" · ", h("button", { class: "linkish", onclick: () => actions.replayRun(f.from_turn) }, "the turn it came from")] : null),
+        h("td", { class: "n" }, f.turns ? `${f.turns} turn${f.turns === 1 ? "" : "s"}` : ""),
+        h("td", {}, api.static ? null : h("div", { class: "row-actions" },
+          f.status === "pending" ? [h("button", { class: "linkish", onclick: async () => { await api.reviewFact(f.id, true); show(); } }, "Keep"),
+                                   h("button", { class: "linkish", onclick: async () => { await api.reviewFact(f.id, false); show(); } }, "Reject")] : null,
+          h("button", { class: "linkish", onclick: () => put(cell, edit, h("div", { class: "row" },
+            h("button", { class: "primary", onclick: async () => { await api.editFact(f.id, edit.value); show(); } }, "Save the correction"),
+            h("button", { onclick: show }, "Cancel"))) }, "Correct"),
+          h("button", { class: "linkish", onclick: async () => { await api.deleteFact(f.id); show(); } }, "Forget"))));
+    };
+    return [
+      h("a", { class: "linkish", href: "#memory" }, "All subjects"),
+      h("div", { class: "page-head subject-head" },
+        h("div", {}, h("span", { class: "chip stage" }, s.kind), h("h1", {}, s.name),
+          h("p", { class: "sub" }, s.aliases?.length ? `Also called ${s.aliases.join(", ")}. ` : "", `${live.length} fact(s) in use`, s.pending ? `, ${s.pending} waiting` : "", ". ",
+            s.kind === "profile" || s.kind === "preferences" ? "Always in the prompt (minus anything sensitive)." : "Opened only when a message names it, or the model asks for it.")),
+        api.static || ["profile", "preferences"].includes(s.kind) ? null : h("button", { onclick: async () => {
+          if (confirm(`Forget everything about ${s.name}? This deletes ${p.facts.length} fact(s) and cannot be undone.`)) { await api.forgetSubject(id); note = `Forgot everything about ${s.name}.`; go(null); }
+        } }, `Forget ${s.name}`)),
+      h("table", { class: "grid" }, h("thead", {}, h("tr", {}, h("th", {}, "Fact"), h("th", {}, "Written"), h("th", { class: "n" }, "Used in"), h("th", {}, ""))),
+        h("tbody", {}, live.length ? live.map(factRow) : h("tr", {}, h("td", { class: "hint" }, "Nothing in use.")))),
+      old.length ? [h("h2", {}, "History"), h("p", { class: "note" }, "A changed fact is never overwritten: the new value gets its own row, and the old one stays here, so you can see what the agent used to believe."),
+        table(old.map((f) => h("tr", {}, h("td", { class: "struck" }, f.text), h("td", { class: "hint" }, f.superseded_by ? `replaced by fact ${f.superseded_by}` : "rejected by you"), h("td", { class: "hint" }, day(f.created)))), "")] : null,
+      api.static || ["profile", "preferences"].includes(s.kind) ? null : h("div", { class: "editor" }, h("h3", {}, "Names and description"),
+        h("p", { class: "hint" }, "A message that uses any of these names opens this subject. The description is its line in the index."),
+        names, desc, h("div", { class: "row" },
+          h("button", { class: "primary", onclick: async () => { await api.updateSubject(id, { aliases: names.value.split(",").map((x) => x.trim()).filter(Boolean), description: desc.value }); show(); } }, "Save"),
+          h("span", { class: "hint" }, "Same person filed twice?"), into,
+          h("button", { onclick: async () => {
+            const r = await api.updateSubject(id, { merge_into: into.value }).catch(() => ({ ok: false }));
+            if (r.ok) { note = `Merged ${s.name} into ${r.into}; "${s.name}" is now one of its names.`; go(r.into); } else say(`No subject called "${into.value}" to merge into.`);
+          } }, "Merge into it"))),
+      h("h2", {}, "Turns that used it"),
+      p.turns.length ? table(p.turns.map((t) => h("tr", { class: actions.replayRun ? "clickable" : "", onclick: actions.replayRun ? () => actions.replayRun(t.turn_id) : null },
+        h("td", { class: "hint" }, when(t.at)), h("td", {}, t.message || t.turn_id, t.reply ? h("div", { class: "hint" }, t.reply.slice(0, 160)) : null),
+        h("td", { class: "hint" }, t.how.map((x) => HOW[x] || x).join(", ")))), "")
+        : h("p", { class: "note" }, "No turn has used it yet."),
+      h("h2", {}, "The file"),
+      h("p", { class: "note" }, `A readable copy, rewritten whenever memory changes: ${p.file} in your state folder. The database stays the source of truth; the file is for reading, backing up and diffing.`),
+      h("pre", { class: "data file" }, p.text)];
+  }
+
+  // ---------------------------------------------------------------- every subject, grouped
+  function subjects(m) {
+    const by = (kind) => m.subjects.filter((x) => x.kind === kind);
+    const change = h("input", { placeholder: "e.g. AK is my sister, not my colleague · forget the home move · from now on reply in British English" });
+    const card = (x) => h("button", { class: "subject", onclick: () => go(x.id) },
+      h("b", {}, x.name), x.aliases?.length ? h("span", { class: "hint" }, ` also ${x.aliases.join(", ")}`) : null,
+      h("span", { class: "subject-sum" }, x.summary || "(no facts in use)"),
+      h("span", { class: "subject-meta" }, `${x.facts} fact${x.facts === 1 ? "" : "s"}`, x.pending ? ` · ${x.pending} waiting` : "", x.cues?.length ? ` · check before: ${x.cues.join(", ")}` : ""));
+    const always = ["profile", "preferences"].map((k) => by(k)[0]).filter(Boolean);
+    return [
+      api.static ? null : h("form", { class: "editor change", onsubmit: (e) => { e.preventDefault(); if (change.value.trim()) actions.tryPrompt(change.value.trim()); } },
+        h("h3", {}, "Change something"), h("p", { class: "hint" }, "Say it in your own words. It runs as an ordinary chat turn, so you can watch the memory write happen on the board: what was added, replaced, held for your OK or refused."),
+        h("div", { class: "row" }, change, h("button", { class: "primary", type: "submit" }, "Send"))),
+      h("h2", {}, "Always in the prompt"),
+      h("div", { class: "subjects" }, always.length ? always.map(card) : h("p", { class: "note" }, "Nothing yet. Tell it about yourself (\"Remember that I live in Austin\"), or how to work (\"From now on, keep answers short\").")),
+      ["person", "project", "topic"].map((kind) => by(kind).length ? [h("h2", {}, `${KIND_LABEL[kind]} (${by(kind).length})`),
+        h("div", { class: "subjects" }, by(kind).map(card))] : null),
+      m.subjects.length <= always.length ? h("p", { class: "note" }, "No people, projects or topics yet. \"Remember that my colleague Alex (AK) prefers afternoon meetings\" files Alex as a person, with AK as another name.") : null];
+  }
+
+  // ---------------------------------------------------------------- the console: SQL against the agent's own file
+  async function data() {
+    if (api.static) return [h("p", { class: "note" }, "The Data tab reads the SQLite file of a live agent. Install Loopwright, or connect your computer, to use it.")];
+    const t = await api.dataTables();
+    const box = h("textarea", { rows: 4, class: "sql", spellcheck: "false", "aria-label": "SQL query" }, sql);
+    const run = async () => { sql = box.value; queryResult = await api.dataQuery(sql); show(); };
+    box.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); } });
+    const r = queryResult;
+    return [
+      h("p", { class: "note", style: "margin-bottom:10px" }, `Everything the agent keeps, as tables, read straight from ${t.db}. Click a table to look inside, or write your own query. The file is opened read-only, so nothing here can change it.`),
+      h("div", { class: "tables" }, t.tables.map((x) => h("button", { class: "table-chip", title: x.columns.join(", "),
+        onclick: () => { sql = `SELECT * FROM ${x.name} ORDER BY rowid DESC LIMIT 50`; run(); } }, h("b", {}, x.name), h("span", {}, `${fmt(x.rows)} rows`)))),
+      h("div", { class: "editor" }, box,
+        h("div", { class: "row" }, h("button", { class: "primary", onclick: run }, "Run"), h("span", { class: "hint" }, "SELECT, WITH or PRAGMA table_info only · up to 200 rows · Ctrl or Cmd + Enter runs it"))),
+      !r ? null : r.error ? h("p", { class: "fail-why" }, r.error) : [
+        h("p", { class: "hint" }, `${r.rows.length}${r.truncated ? "+" : ""} row(s) in ${r.ms} ms`),
+        h("div", { class: "scroll-x" }, h("table", { class: "grid data-grid" },
+          h("thead", {}, h("tr", {}, r.columns.map((c) => h("th", {}, c)))),
+          h("tbody", {}, r.rows.map((row) => h("tr", {}, row.map((v) => h("td", { class: typeof v === "number" ? "n" : "" }, v == null ? h("span", { class: "hint" }, "null") : String(v))))))))]];
+  }
+
+  // ---------------------------------------------------------------- skills, to and from other agents
+  function skillsTransfer() {
+    if (api.static) return null;
+    const to = h("input", { value: "~/.claude/skills", "aria-label": "Folder to export to" });
+    const url = h("input", { placeholder: "https://github.com/<someone>/<repo>/blob/main/<skill>/SKILL.md", "aria-label": "Address of a SKILL.md" });
+    return h("div", { class: "two" },
+      h("div", { class: "editor" }, h("h3", {}, "Use these skills in Claude Code"),
+        h("p", { class: "hint" }, "Writes each skill as <name>/SKILL.md in the format Claude Code reads (name and description in the front matter, the steps below). A file you changed there is left alone."),
+        to, h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => { exported = await api.skillExport(to.value).catch((e) => ({ error: e.message })); show(); } }, "Export"),
+          h("span", { class: "hint" }, "on the computer running Loopwright")),
+        exported ? (exported.error ? h("p", { class: "fail-why" }, exported.error) : h("ul", { class: "plain" }, exported.skills.map((x) => h("li", {}, h("code", {}, x.path), ` ${x.status}`)))) : null),
+      h("div", { class: "editor" }, h("h3", {}, "Install a skill from a link"),
+        h("p", { class: "hint" }, "A skill is text that sits in your agent's prompt whenever it matches, so it is fetched and shown to you first, with anything that reads like an instruction to the agent flagged. Nothing is saved until you press Install."),
+        url, h("div", { class: "row" }, h("button", { onclick: async () => { fetched = await api.skillFetch(url.value); show(); } }, "Fetch and show me")),
+        fetched ? (fetched.error ? h("p", { class: "fail-why" }, fetched.error) : h("div", { class: "preview" },
+          h("p", {}, h("b", {}, fetched.name), `: ${fetched.description}`), h("p", { class: "hint" }, `Triggers: ${fetched.triggers.join(", ") || "(none)"} · ${fmt(fetched.bytes)} bytes from ${fetched.url}`),
+          fetched.findings.length ? h("ul", { class: "checks" }, fetched.findings.map((f) => h("li", { class: "no" }, h("span", {}, `Reads like an instruction to the agent (${f.label})`, h("small", {}, `  ${f.excerpt}`))))) : h("p", { class: "pass" }, "Nothing in it reads like an instruction to the agent."),
+          h("pre", { class: "data" }, fetched.body),
+          h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
+            const r = await api.skillInstall(fetched).catch((e) => ({ error: e.message }));
+            fetched = null; say(r.error ? `Not installed: ${r.error}` : `Installed the skill ${r.name}.`);
+          } }, fetched.findings.length ? "Install anyway" : "Install"), h("button", { onclick: () => { fetched = null; show(); } }, "Discard")))) : null));
+  }
+
   async function show() {
     const m = await api.memory();
-    const live = m.facts.filter((f) => !f.superseded_by);
+    const live = m.facts.filter((f) => !f.superseded_by && f.status !== "pending" && f.status !== "rejected");
     let pane;
-    if (tab === "facts") {
+    if (open) pane = await subjectPage(open);
+    else if (tab === "subjects") pane = subjects(m);
+    else if (tab === "index") {
+      const ix = m.index || { text: "", tokens: 0, subjects: 0, tokens_if_all: 0, always_tokens: 0 };
+      pane = [h("p", { class: "note", style: "margin-bottom:10px" }, "Every prompt carries the profile, the preferences, and this index: one line per person, project and topic, never a sensitive fact. A subject's facts join the prompt only when a message names it (or one of its other names), when the model opens it with open_memory, or when a check-before cue applies. That is progressive disclosure, the same idea as skills: memory can grow while the prompt stays small."),
+        h("div", { class: "tiles" },
+          h("div", { class: "tile" }, h("b", {}, `~${fmt(ix.always_tokens)}`), h("span", {}, "Tokens: profile and preferences")),
+          h("div", { class: "tile" }, h("b", {}, `~${fmt(ix.tokens)}`), h("span", {}, `Tokens: the index (${ix.subjects} subjects)`)),
+          h("div", { class: "tile" }, h("b", {}, `~${fmt(ix.tokens_if_all)}`), h("span", {}, "Tokens if every fact went in instead"))),
+        h("h2", {}, "Exactly what the model sees"), h("pre", { class: "data" }, ix.text || "(empty: nothing is filed under a person, project or topic yet)")];
+    } else if (tab === "facts") {
       pane = [m.facts.length ? h("table", { class: "grid" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Fact"), h("th", {}, "About"), h("th", {}, "Written by"), h("th", { class: "n" }, "Times used"), h("th", {}, ""))),
+        h("thead", {}, h("tr", {}, h("th", {}, "Fact"), h("th", {}, "Subject"), h("th", {}, "Written by"), h("th", { class: "n" }, "Times used"), h("th", {}, ""))),
         h("tbody", {}, m.facts.map((f) => h("tr", {},
-          h("td", { class: f.superseded_by ? "struck" : "" }, f.text, f.superseded_by ? h("div", { class: "hint" }, `superseded by fact ${f.superseded_by}`) : null),
-          h("td", {}, f.subject + (f.attr ? `.${f.attr}` : "")), h("td", { class: "hint" }, f.source.split(":")[0] || "setup"), h("td", { class: "n" }, f.uses),
+          h("td", { class: f.superseded_by || f.status === "rejected" ? "struck" : "" }, f.text, f.superseded_by ? h("div", { class: "hint" }, `superseded by fact ${f.superseded_by}`) : null, h("div", { class: "badges" }, factBadges(f))),
+          h("td", {}, h("button", { class: "linkish", onclick: () => go(f.subject) }, f.subject), f.attr ? h("span", { class: "hint" }, `.${f.attr}`) : null),
+          h("td", { class: "hint" }, f.source.split(":")[0] || "setup"), h("td", { class: "n" }, f.uses),
           h("td", {}, api.static ? null : h("button", { class: "linkish", onclick: async () => { await api.deleteFact(f.id); show(); } }, "Forget")))))) :
         h("p", { class: "note" }, "No facts yet. Tell it something: \"Remember that Alex prefers morning meetings\"."),
-        h("p", { class: "note" }, "Semantic memory: durable statements. A changed fact is never overwritten: the new value gets its own row and the old one is struck through, so you can see what the agent used to believe.")];
+        h("p", { class: "note" }, "Semantic memory: durable statements, each filed under a subject. A changed fact is never overwritten: the new value gets its own row and the old one is struck through.")];
     } else if (tab === "episodes") {
       pane = [table(m.episodes.map((e) => h("tr", {}, h("td", { class: "n" }, e.day), h("td", {}, e.summary))), "No episodes yet. One is written each time consolidation runs."),
         h("p", { class: "note" }, "Episodic memory: what happened and when, as dated summaries. Facts say what is true; episodes say what took place.")];
     } else if (tab === "skills") {
       pane = [h("p", { class: "note", style: "margin-bottom:12px" }, "Procedural memory: how to do things. Each skill's one-line description is always in the prompt; its instructions load only when a trigger appears in the message. Edit one, write a new one here, or teach the agent in chat: \"When I ask for a standup update, always give three bullets\"."),
-        skillEditor({ name: "", description: "", triggers: [], body: "" }, show), m.skills.map((s) => skillEditor(s, show))];
+        skillsTransfer(), skillEditor({ name: "", description: "", triggers: [], body: "" }), m.skills.map((x) => skillEditor(x))];
     } else if (tab === "identity") {
       const area = h("textarea", { rows: 14 }, m.identity);
       pane = [h("div", { class: "editor" }, h("h3", {}, "The identity prompt"),
@@ -396,27 +563,49 @@ export function createMemory() {
           m.identity_is_custom && !api.static ? h("button", { onclick: async () => { await api.saveIdentity(""); show(); } }, "Restore the built-in text") : null,
           h("span", { class: "badge" }, m.identity_is_custom ? "yours" : "built in")))];
     } else if (tab === "pending") {
-      pane = [h("p", { class: "note", style: "margin-bottom:10px" }, `${m.pending.length} message(s) are waiting for the next background memory write. Consolidation reads them in a batch, proposes facts, and resolves each against the Facts tab as add, update or skip.`),
-        table(m.pending.map((p) => h("tr", {}, h("td", { class: "hint" }, p.role), h("td", {}, p.content.slice(0, 220)))), "Nothing is waiting. Every message so far has been consolidated.")];
+      pane = [h("p", { class: "note", style: "margin-bottom:10px" }, `${m.pending.length} message(s) are waiting for the next background memory write. Consolidation reads them in a batch, proposes facts, and resolves each one: add, update, hold for your OK, a new name for someone known, skip, or refuse.`),
+        table(m.pending.map((x) => h("tr", {}, h("td", { class: "hint" }, x.role), h("td", {}, x.content.slice(0, 220)))), "Nothing is waiting. Every message so far has been consolidated.")];
+    } else if (tab === "data") {
+      pane = await data();
     } else {
       pane = [h("h2", {}, "Calendar"), table(m.events.map((e) => h("tr", {}, h("td", { class: "n" }, `${e.day} ${e.time}`), h("td", {}, e.title))), "Empty."),
         h("h2", {}, "Notes"), table(m.notes.map((n) => h("tr", {}, h("td", {}, n.text), h("td", { class: "hint" }, when(n.created)))), "Empty."),
         h("h2", {}, "Outbox"), table(m.outbox.map((o) => h("tr", {}, h("td", {}, o.recipient), h("td", {}, o.body))), "Empty. Messages the agent \"sends\" land here and go nowhere else; the tool exists so the approval flow has something real to guard.")];
     }
+    const file = h("input", { type: "file", accept: "application/json,.json", hidden: true, onchange: async () => {
+      const chosen = file.files[0];
+      if (!chosen) return;
+      let parsed;
+      try { parsed = JSON.parse(await chosen.text()); } catch { return say("That file is not JSON."); }
+      const r = await api.memoryImport(parsed).catch((e) => ({ error: e.message }));
+      say(r.error ? `Could not import it: ${r.error}` : `Imported ${r.facts} fact(s), ${r.subjects} new subject(s) and ${r.episodes} episode(s); ${r.skipped} were already here.`);
+    } });
     put(root, spaceNote(),
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Memory"),
-          h("p", { class: "sub" }, `Everything the agent keeps between turns, read straight from one SQLite file: ${m.db}. Nothing here is hidden from you, and you can change or delete any of it.`)),
-        api.static ? null : h("button", { onclick: async () => { if (confirm("Delete all facts, episodes, messages, notes and calendar events?")) { await api.resetMemory(); show(); } } }, "Wipe everything")),
+          h("p", { class: "sub" }, `Everything the agent keeps between turns, filed by subject: the database is ${m.db}, and a readable Markdown copy (one file per subject) is kept in ${m.folder || "the memory folder next to it"}. Nothing here is hidden from you, and you can change or delete any of it.`)),
+        api.static ? null : h("div", { class: "row-actions" },
+          h("button", { onclick: async () => download(`loopwright-memory-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await api.memoryExport(), null, 1)) }, "Export"),
+          h("button", { onclick: () => file.click() }, "Import"), file,
+          h("button", { onclick: async () => { if (confirm("Delete all facts, subjects, episodes, messages, notes and calendar events?")) { await api.resetMemory(); go(null); } } }, "Wipe everything"))),
+      note ? h("p", { class: "notice", role: "status" }, note, " ", h("button", { class: "linkish", onclick: () => say("") }, "OK")) : null,
+      review(m),
       h("div", { class: "tiles" },
-        h("div", { class: "tile" }, h("b", {}, live.length), h("span", {}, "Facts (semantic)")),
-        h("div", { class: "tile" }, h("b", {}, m.episodes.length), h("span", {}, "Episodes (episodic)")),
-        h("div", { class: "tile" }, h("b", {}, m.skills.length), h("span", {}, "Skills (procedural)")),
+        h("div", { class: "tile" }, h("b", {}, m.subjects ? m.subjects.filter((x) => !["profile", "preferences"].includes(x.kind)).length : 0), h("span", {}, "People, projects, topics")),
+        h("div", { class: "tile" }, h("b", {}, live.length), h("span", {}, "Facts in use")),
+        h("div", { class: `tile ${m.review?.length ? "bad" : ""}` }, h("b", {}, m.review?.length || 0), h("span", {}, "Waiting for your OK")),
+        h("div", { class: "tile" }, h("b", {}, m.episodes.length), h("span", {}, "Episodes")),
+        h("div", { class: "tile" }, h("b", {}, m.skills.length), h("span", {}, "Skills")),
         h("div", { class: "tile" }, h("b", {}, m.counts.messages), h("span", {}, "Messages (working)"))),
-      h("div", { class: "subtabs" }, TABS.map(([id, label]) => h("button", { class: tab === id ? "on" : "", onclick: () => { tab = id; show(); } }, label))),
+      h("div", { class: "subtabs" }, TABS.map(([id, label]) => h("button", { class: tab === id && !open ? "on" : "", onclick: () => { tab = id; note = ""; go(null); } }, label))),
       pane);
   }
-  return { show };
+  // A subject has its own address (#memory/alex), so the back button and a shared link both work.
+  function go(id) {
+    const want = id ? `#memory/${encodeURIComponent(id)}` : "#memory";
+    if (location.hash === want) show(); else location.hash = want;
+  }
+  return { show(arg) { open = arg ? decodeURIComponent(arg) : null; if (open) tab = "subjects"; return show(); } };
 }
 
 // ============================================================ TOOLS

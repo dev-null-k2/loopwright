@@ -6,6 +6,10 @@ import { createBoard } from "./board.js";
 import { Player } from "./player.js";
 import { renderInspector } from "./inspector.js";
 import { createLearn, createEvals, createMemory, createActivity, createTools, createAutomations } from "./views.js";
+import { resizable, drawer, sheet } from "./layout.js";
+import { createRunView } from "./runview.js";
+import { explainBack, judgeTurn } from "./coach.js";
+import { dictation, readAloud, canSpeak } from "./voice.js";
 import { h, put, lightMarkdown, fmt, pillarVar } from "./util.js";
 
 const $ = (id) => document.getElementById(id);
@@ -16,8 +20,11 @@ const store = {
 const newSession = () => `web-${Date.now().toString(36)}`;
 
 const SUGGESTIONS = [
-  ["Memory", "Remember that Alex prefers morning meetings"],
-  ["Memory", "Book a catch-up with Alex on Friday"],
+  ["Memory", "Remember that my colleague Alex (AK) prefers morning meetings"],
+  ["Memory", "Book a catch-up with AK on Friday"],
+  ["Check before", "Remember that my sister Maya is allergic to peanuts"],
+  ["Check before", "Book lunch with Maya on Friday"],
+  ["Index", "When does the launch ship?"],
   ["Loop", "What's 18% of 2450, and save that as a note"],
   ["Handbook", "What is a harness?"],
   ["Workers", "Compare BM25 and embeddings"],
@@ -35,6 +42,7 @@ const LAB = [
   ["stream", "Stream the reply", "On shows the words as the model writes them. Off holds the reply until it is whole: same total time, a longer blank wait.", "bool"],
   ["pattern", "Orchestration", "react: decide step by step. plan: write the steps first. reflect: a critic reviews the draft.", ["react", "plan", "reflect"]],
   ["memory", "Long-term memory", "Off removes the gate, retrieval, the memory tools and consolidation.", "bool"],
+  ["memory_index", "Memory index", "Off removes the one-line-per-subject index from the prompt and the open_memory tool, so a message that only hints at a subject finds nothing.", "bool"],
   ["gate", "Retrieval gate", "rules or model decide per turn. always searches every turn. never forces the model to pull.", ["rules", "model", "always", "never"]],
   ["embedder", "Embedding model", "hash is the built-in stand-in: it matches spelling, not meaning. auto uses an embedding model from your local model server when one is running. Name one with LOOPWRIGHT_EMBEDDER.", ["hash", "auto"]],
   ["rerank", "Reranker", "A second, slower look at what the handbook search found. model: the chat model orders the candidates. endpoint: a cross-encoder at LOOPWRIGHT_RERANK_URL.", ["off", "model", "endpoint"]],
@@ -47,11 +55,12 @@ const LAB = [
   ["consolidate_every", "Consolidate every N messages", "How often the background memory write runs.", "number"],
   ["chaos_model_failures", "Fail the first N model calls", "Watch retries with backoff, then the fallback model.", "number"],
   ["chaos_tool_failures", "Fail the first N tool calls", "Reads are retried by the harness; writes go back to the model.", "number"],
+  ["chaos_text_numbers", "Sloppy tool arguments", "On makes the model send numbers as text (\"5\" for 5), as small models often do. The tool gate repairs what is unambiguous and refuses the rest.", "bool"],
   ["retries", "Retries per model call", "Set to 0 with fallback off to see a clean failure.", "number"],
   ["fallback", "Fallback model", "Off means a model outage ends the turn.", "bool"],
 ];
 
-let book, board, player, health, learn, evals, memoryView, activity, toolsView, automations;
+let book, board, player, health, learn, evals, memoryView, activity, toolsView, automations, runview, labDrawer;
 let defaults = {}, lab = {}, busy = false, session = newSession(), openLesson = null, lessonRun = null;
 let messages = [];            // {role, node, ...}
 
@@ -64,15 +73,18 @@ async function boot() {
   lab = { ...defaults, ...store.get("lab", {}) };
 
   makeBoard(store.get("map", "simple"));
+  runview = createRunView($("runview"), { onSeek: (i) => { player.pause(); player.seek(i, true); } });
   player = new Player(onPlayerChange);
-  learn = createLearn(book, { tryPrompt, openSource });
+  learn = createLearn(book, { tryPrompt, openSource, provider: currentProvider });
   evals = createEvals({ replayEval, replayCompare, options: () => ({ provider: $("provider").value.split("|")[0] }) });
   automations = createAutomations({ tryPrompt, replayRun, openConcept });
-  memoryView = createMemory();
+  memoryView = createMemory({ tryPrompt, openConcept, replayRun });
   activity = createActivity({ replayRun });
   toolsView = createTools();
 
-  drawProviders(); drawLab(); drawSuggestions(); drawChat(); drawLessons(); bindTransport(); bindChrome(); loadHistory();
+  drawProviders(); drawLab(); drawSuggestions(); drawChat(); drawLessons(); bindTransport(); bindChrome(); bindPanes(); loadHistory();
+  setView(store.get("view", "map"));
+  dictation($("mic"), $("chat-input"), (state, why) => { if (state === "error") $("chat-input").placeholder = why; });
   drawConnection();
   if (api.static) {
     $("chat-input").placeholder = "Pick a recorded prompt, or type one";
@@ -178,10 +190,12 @@ function route() {
   const name = ["cockpit", "learn", "evals", "memory", "tools", "automations", "activity"].includes(tab) ? tab : "cockpit";
   for (const view of document.querySelectorAll(".view")) view.hidden = view.id !== `view-${name}`;
   for (const a of document.querySelectorAll(".tabs a")) a.classList.toggle("on", a.dataset.tab === name);
+  $("more-tab").classList.toggle("on", ["tools", "automations", "activity"].includes(name));
+  if ($("sheet").open) $("sheet").close();
   if (name === "learn" && arg) learn.open(arg);
   if (name === "evals") evals.show(arg);
   if (name === "automations") automations.show(arg);
-  if (name === "memory") memoryView.show();
+  if (name === "memory") memoryView.show(arg);
   if (name === "activity") activity.show();
   if (name === "tools") toolsView.show();
 }
@@ -192,11 +206,13 @@ function bindChrome() {
   const setTheme = (t) => { document.documentElement.dataset.theme = t; $("theme-toggle").textContent = t === "dark" ? "Light" : "Dark"; store.set("theme", t); };
   setTheme(theme);
   $("theme-toggle").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
-  $("lab-toggle").addEventListener("click", () => {
-    const open = $("lab").hidden;
-    $("lab").hidden = !open;
-    $("lab-toggle").setAttribute("aria-expanded", String(open));
-  });
+  labDrawer = drawer($("lab"), { scrim: $("scrim"), toggle: $("lab-toggle"), close: $("lab-close") });
+  // the top bar is one row or two depending on the width; panels that slide in start just under it
+  const bar = document.querySelector(".bar");
+  new ResizeObserver(() => document.documentElement.style.setProperty("--bar-h", `${bar.offsetHeight}px`)).observe(bar);
+  $("more-tab").addEventListener("click", openMore);
+  $("model-chip").addEventListener("click", openModelSheet);
+  for (const b of document.querySelectorAll("#view-mode button")) b.addEventListener("click", () => setView(b.dataset.view));
   $("lab-reset").addEventListener("click", () => { lab = { ...defaults, provider: lab.provider }; store.set("lab", {}); drawLab(); });
   $("source-close").addEventListener("click", () => $("source-dialog").close());
   for (const b of document.querySelectorAll("#left-mode button")) b.addEventListener("click", () => setLeftMode(b.dataset.mode));
@@ -208,6 +224,59 @@ function bindChrome() {
   $("details-toggle").addEventListener("click", () => setDetails(!$("view-cockpit").classList.contains("details-open")));
   $("details-close").addEventListener("click", () => setDetails(false));
   setDetails(store.get("details", false) && window.innerWidth > 1180);
+}
+
+// The chat, Steps and Learn list panes can be resized, and the chat can be hidden to give the architecture the room.
+function bindPanes() {
+  const cockpit = $("view-cockpit");
+  const collapse = (hide) => {
+    cockpit.classList.toggle("left-collapsed", hide);
+    $("expand-left").hidden = !hide;
+    $("gutter-left").setAttribute("aria-expanded", String(!hide));
+    store.set("collapsed", hide);
+    window.dispatchEvent(new Event("resize"));
+  };
+  resizable($("gutter-left"), { container: cockpit, variable: "--left-w", key: "width.chat", side: "left", min: 260, max: 0.5,
+                                onToggle: () => collapse(!cockpit.classList.contains("left-collapsed")) });
+  resizable($("gutter-right"), { container: cockpit, variable: "--right-w", key: "width.steps", side: "right", min: 280, max: 0.45 });
+  resizable($("gutter-learn"), { container: $("view-learn"), variable: "--learn-w", key: "width.learn", side: "left", min: 220, max: 0.5 });
+  $("collapse-left").addEventListener("click", () => collapse(true));
+  $("expand-left").addEventListener("click", () => collapse(false));
+  if (store.get("collapsed", false)) collapse(true);
+}
+
+// Map, Sequence or Timeline: three readings of the run under the same transport.
+function setView(view) {
+  view = ["map", "sequence", "timeline"].includes(view) ? view : "map";
+  store.set("view", view);
+  for (const b of document.querySelectorAll("#view-mode button")) b.classList.toggle("on", b.dataset.view === view);
+  $("board").hidden = view !== "map";
+  $("map-mode").hidden = view !== "map";
+  $("runview").hidden = view === "map";
+  if (view !== "map") { runview.mode = view; }
+  if (player) onPlayerChange(player._state || { events: player.events, index: player.index, current: player.current, playing: player.playing,
+                                                live: player.live, speed: player.speed, animate: false, meta: player.meta, total: player.all.length });
+}
+
+const currentProvider = () => $("provider").value.split("|")[0];
+
+// On a phone the model picker and the other sections open as sheets from the bottom.
+function openModelSheet() {
+  const select = $("provider");
+  sheet("Model", h("div", { class: "sheet-list" }, [...select.options].map((o) => h("button", {
+    class: o.value === select.value ? "on" : "", disabled: o.disabled, onclick: () => {
+      select.value = o.value; select.dispatchEvent(new Event("change")); $("sheet").close();
+    } }, h("span", {}, o.textContent, o.title ? h("small", {}, o.title) : null)))),
+    h("p", { class: "hint", style: "padding:8px 18px 0" }, "Scripted runs offline and is the same every time. A real model needs Claude Code, a local model server or an API key on the computer running Loopwright."));
+}
+
+function openMore() {
+  const items = [["tools", "Tools", "what the model can ask for, MCP servers"], ["automations", "Automations", "scheduled tasks, workflows, chat apps"],
+                 ["activity", "Activity", "every run, all-time numbers"]];
+  sheet("More", h("div", { class: "sheet-list" },
+    items.map(([id, label, what]) => h("a", { href: `#${id}`, onclick: () => $("sheet").close() }, h("span", {}, label, h("small", {}, what)))),
+    h("button", { onclick: () => { $("sheet").close(); labDrawer.open(); } }, h("span", {}, "Lab", h("small", {}, "switch a mechanism off, inject a failure"))),
+    h("button", { onclick: () => { $("sheet").close(); $("theme-toggle").click(); } }, h("span", {}, "Light or dark", h("small", {}, "switch the colours")))));
 }
 
 function setLeftMode(mode) {
@@ -256,7 +325,9 @@ function drawProviders() {
   select.value = lab.provider && health.providers[lab.provider]?.ok ? lab.provider : "auto";
   // a local server can hold several models: one entry each
   for (const m of (health.providers.local?.models || []).filter((name) => name !== localModel).slice(0, 12)) select.append(h("option", { value: `local|${m}` }, `Local model: ${m}`));
-  select.addEventListener("change", () => { lab.provider = select.value; saveLab(); });
+  const chip = () => { $("model-chip").textContent = (select.selectedOptions[0]?.textContent || "Model").replace(/^Auto: /, "").replace(" (offline)", ""); };
+  chip();
+  select.addEventListener("change", () => { lab.provider = select.value; saveLab(); chip(); });
 }
 
 function saveLab() {
@@ -327,6 +398,8 @@ function trailRows(events) {
     const d = e.data || {};
     const add = (kind, cls, what, sum, extra = {}) => rows.push({ e, kind, cls, what, sum, ...extra });
     if (e.kind === "memory.gate") add("memory", d.retrieve ? "" : "skip", d.retrieve ? "Searched long-term memory" : "Skipped the memory search", d.reason);
+    else if (e.kind === "memory.open") add("memory", "", `Opened ${d.name || d.subject}`, `${d.matched_by === "model" ? "the model asked for it" : `the message says "${d.matched}"`}: ${(d.facts || []).map((f) => f.text).join("; ") || "nothing in use"}`);
+    else if (e.kind === "memory.cue") add("memory", "warn", `Checked before ${(d.cues || []).join(", ")}`, (d.facts || []).map((f) => f.text).join("; "));
     else if (e.kind === "memory.search" && d.hits?.length) add("memory", "", "Recalled", d.hits.map((x) => x.text).join("; "));
     else if (e.kind === "skills.match" && d.loaded?.length) add("skill", "", "Loaded a skill", d.loaded.map((x) => x.name).join(", "));
     else if (e.kind === "plan.made") add("plan", "", "Planned first", d.plan.replace(/\n/g, " "));
@@ -346,7 +419,9 @@ function trailRows(events) {
     else if (e.kind === "model.retry") add("model", "warn", "Retried", d.error);
     else if (e.kind === "model.fallback") add("model", "warn", "Fell back", `to ${d.to}`);
     else if (e.kind === "critic.review") add("model", d.passed ? "" : "warn", "Critic", d.passed ? "draft passed" : d.feedback);
-    else if (e.kind === "consolidate.resolve" && d.action !== "NOOP") add("memory", "", "Kept in memory", `${d.action}: ${d.text}`);
+    else if ((e.kind === "consolidate.resolve" || e.kind === "memory.write") && d.action !== "NOOP")
+      add("memory", d.action === "HOLD" || d.action === "DROP" ? "warn" : "", { ADD: "Kept in memory", UPDATE: "Replaced in memory", HOLD: "Held for your OK", ALIAS: "Another name", DROP: "Refused to store" }[d.action] || "Memory",
+          `${d.text}${d.subject_name ? `, under ${d.subject_name}` : ""}${d.action === "HOLD" || d.action === "DROP" ? ` (${d.why})` : ""}`);
     else if (e.kind === "context.compact") add("context", "warn", "Compacted history", `${d.before_tokens} to ${d.after_tokens} tokens`);
     else if (e.kind === "loop.stop" && d.reason !== "answered") add("model", "warn", "Loop cut off", d.reason.replace("_", " "));
   }
@@ -493,9 +568,12 @@ function agentNode(m) {
 // A thumbs up or down, and "keep this run as a regression test": the feedback loop, in three buttons.
 function feedbackButtons(m) {
   const id = m.result?.turn_id;
-  if (api.static || !id || api.space !== "main") return null;
+  const listen = canSpeak && m.result?.reply ? h("button", { title: "Read this reply aloud", onclick: (e) => readAloud(m.result.reply, e.currentTarget) }, "Listen") : null;
+  if (api.static || !id) return listen ? h("span", { class: "fb" }, listen) : null;
+  const judge = judgeTurn(m, currentProvider, () => m.render());
+  if (api.space !== "main") return h("span", { class: "fb" }, listen, judge);
   const rate = async (rating) => { await api.feedback(id, rating); m.rated = rating; m.render(); };
-  return h("span", { class: "fb" },
+  return h("span", { class: "fb" }, listen, judge,
     h("button", { class: m.rated === "up" ? "on" : "", title: "This answer was good", "aria-label": "Good answer", onclick: () => rate("up") }, "Good"),
     h("button", { class: m.rated === "down" ? "on" : "", title: "This answer was wrong or unhelpful", "aria-label": "Bad answer", onclick: () => rate("down") }, "Bad"),
     h("button", { title: "Save this run as an eval case, so a later change cannot quietly break it",
@@ -603,7 +681,11 @@ function drawLessons() {
   $("lesson-progress").textContent = `${done.length}/${book.lessons.length}`;
   put($("lessons"), book.lessons.map((lesson, i) => {
     const open = openLesson === lesson.id;
-    const ran = !!(lessonRun && lessonRun.id === lesson.id && lessonRun.finished);
+    const mine = !!(lessonRun && lessonRun.id === lesson.id && lessonRun.message);
+    const ran = mine && lessonRun.finished;
+    // while the run plays, each line gets its link the moment its step has been shown
+    const upTo = ran ? Infinity : mine ? lessonRun.upTo || 0 : -1;
+    const seen = mine ? lessonRun.message.events.filter((e) => e.seq <= upTo) : [];
     const used = new Set();
     return h("div", { class: `lesson ${open ? "open" : ""}` },
       h("button", { onclick: () => { openLesson = open ? null : lesson.id; drawLessons(); } },
@@ -616,16 +698,24 @@ function drawLessons() {
         lesson.needs === "browser" && !health.browser ? h("p", { class: "hint", style: "margin-top:6px" }, "This lesson drives a real browser and found none here. Install Chrome, Chromium, Edge or Brave, or set LOOPWRIGHT_CHROME.") : null,
         lesson.prompt ? h("p", { class: "hint", style: "margin-top:6px" }, `It sends: "${lesson.prompt}"`) : null,
         lesson.watch.length ? h("ol", {}, lesson.watch.map((w) => {
-          const fresh = (e) => e.kind === w.kind && !used.has(e.seq) && (!w.title || (e.title || "").includes(w.title));
-          const hit = ran ? (lessonRun.message.events.find((e) => fresh(e) && e.span === "main") || lessonRun.message.events.find(fresh)) : null;
+          const hit = mine ? lessonStep(seen, w, used) : null;
           if (hit) used.add(hit.seq);
-          return h("li", { class: ran && !hit ? "dim" : "" }, w.say, " ",
+          return h("li", { class: (ran && !hit) || (mine && !ran && !hit) ? "dim" : "" }, w.say, " ",
             hit ? h("button", { class: "linkish", onclick: () => jumpTo(lessonRun.message, hit.seq) }, `Show step ${hit.seq}`) : null);
         })) : null,
         ran || lesson.open ? h("p", { class: "take" }, lesson.takeaway) : null,
+        ran && !lesson.open && !api.static ? explainBack(lesson, lessonRun.explain || (lessonRun.explain = {}), currentProvider) : null,
         h("div", { style: "display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px" },
           lesson.concepts.filter((id) => book.byId[id]).map((id) => h("button", { class: "linkish", onclick: () => openConcept(id) }, book.byId[id].term)))) : null);
   }));
+}
+
+// The step a lesson's watch line jumps to: the first (or, with last, the latest) step of that kind whose title contains
+// the watch's title, preferring the main agent's own steps. tests/test_server_evals.py chooses the same way.
+function lessonStep(events, w, used) {
+  let fits = events.filter((e) => e.kind === w.kind && !used.has(e.seq) && (!w.title || (e.title || "").includes(w.title)));
+  if (w.last) fits = fits.reverse();
+  return fits.find((e) => e.span === "main") || fits[0] || null;
 }
 
 function markDone(id) {
@@ -646,7 +736,7 @@ async function runLesson(lesson) {
   const first = newSession();
   for (const prompt of lesson.before || []) await send(prompt, { quiet: true, inSession: first, options: { approvals: "approve" }, lesson: lesson.id });
   session = lesson.new_session ? `${first}-next` : first;
-  lessonRun = { id: lesson.id, finished: false, message: null };
+  lessonRun = { id: lesson.id, finished: false, message: null, upTo: 0, hits: 0 };
   drawLessons();
   const m = await send(lesson.prompt, { options: lesson.options || {}, lesson: lesson.id });
   if (m?.revealed) finishLesson();
@@ -658,9 +748,24 @@ function finishLesson() {
   markDone(lessonRun.id);
 }
 
+// While a lesson's run plays, redraw its list only when another of its lines has a step to point at.
+function followLesson(state) {
+  if (!lessonRun?.message || lessonRun.finished || openLesson !== lessonRun.id) return;
+  if (state.meta.owner !== lessonRun.message && state.meta.turn !== lessonRun.message) return;
+  lessonRun.upTo = state.current?.seq ?? 0;
+  const lesson = book.lessons.find((x) => x.id === lessonRun.id);
+  const used = new Set();
+  const seen = lessonRun.message.events.filter((e) => e.seq <= lessonRun.upTo);
+  const hits = lesson.watch.filter((w) => { const hit = lessonStep(seen, w, used); if (hit) used.add(hit.seq); return hit; }).length;
+  if (hits !== lessonRun.hits) { lessonRun.hits = hits; drawLessons(); }
+}
+
 // ------------------------------------------------------------------ player <-> page
 function onPlayerChange(state) {
-  board.show(state.events, state.index, { animate: state.animate, speed: state.speed });
+  player._state = state;
+  if ($("board").hidden) runview.show(state);
+  else board.show(state.events, state.index, { animate: state.animate, speed: state.speed });
+  followLesson(state);
   renderInspector($("inspector"), state, book, { openConcept, openSource });
   drawStrip(state);
   drawTimeline(state);
@@ -790,11 +895,17 @@ function pickNode(stageIds, label) {
         c.try ? h("button", { class: "linkish", onclick: () => tryPrompt(c.try) }, `Try: ${c.try.slice(0, 44)}`) : null))));
 }
 
-async function openSource(path) {
+// A file from the repository, with line numbers. Given a line, it opens there with that line marked:
+// every step records the line of code that produced it (event.code), so a step links to its own source.
+async function openSource(path, line = 0) {
   const file = await api.source(path);
   $("source-path").textContent = file.path || path;
-  $("source-text").textContent = file.text || file.error || "";
+  $("source-where").textContent = line ? `line ${line}` : "";
+  const text = file.text || file.error || "";
+  put($("source-text"), text.split("\n").map((row, i) => h("div", { class: `ln ${i + 1 === line ? "hl" : ""}` }, row || " ")));
   $("source-dialog").showModal();
+  const mark = $("source-text").querySelector(".ln.hl");
+  if (mark) requestAnimationFrame(() => mark.scrollIntoView({ block: "center" }));
 }
 
 boot().catch((error) => {

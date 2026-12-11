@@ -118,6 +118,14 @@ def test_export_and_import_round_trip_with_history(tmp_path):
     assert old["fact_id"] and new["action"] == "UPDATE"
     with pytest.raises(ValueError):
         two.import_memory({"facts": []})
+    # a subject merged away here comes back under the subject it was merged into, not as a duplicate
+    three = Store(tmp_path / "three")
+    resolve(three, Candidate("Al Kim likes tea", "al kim", name="Al Kim"), source="remember:t")
+    resolve(three, Candidate("Alex prefers mornings", "alex"), source="remember:t")
+    before = json.loads(json.dumps(three.export_memory()))
+    assert three.merge_subjects("al-kim", "alex")
+    assert three.import_memory(before) == {"subjects": 0, "facts": 0, "skipped": 2, "episodes": 0}
+    assert not three.subject("al-kim") and {f["text"] for f in three.facts_about("alex")} == {"Al Kim likes tea", "Alex prefers mornings"}
 
 
 def test_the_readable_copy_is_rewritten_and_only_its_own_files_are_removed(tmp_path):

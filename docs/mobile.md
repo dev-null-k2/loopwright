@@ -120,16 +120,19 @@ approvals are asked in words, and `/steps` shows what the agent did. See [gatewa
 
 ## How the page adapts
 
-One pane at a time, chosen with the switch under the top bar: **Chat**, **Architecture**, **Steps**. Chat is
+One compact bar at the top (the model, the Lab, light or dark), the sections in a tab bar at the bottom where a
+thumb reaches (Cockpit, Learn, Memory, Evals, and More for the rest), and one pane at a time, chosen with the
+switch under the top bar: **Chat**, **Architecture**, **Steps**. Tapping the model opens a sheet with every
+provider and whether it is set up. Chat is
 where you will spend most of the time: every reply carries a card for each thing the agent did, and tapping a
 card opens that step. The architecture is drawn at a readable size and pans to follow the active box; turn the
 phone sideways to see all of it at once. Approvals appear in the chat as a card with two buttons.
 
 | Screen | What you get |
 |---|---|
-| A phone, up to about 700 px wide (a foldable's cover screen is about 410) | one pane; the architecture pans; suggestions, tabs and sub-tabs scroll sideways; the tools table becomes cards |
-| A foldable opened flat, or a small tablet (700 to 1000 px, roughly square) | one pane, but the whole architecture fits without panning, and text keeps a comfortable line length |
-| Wider than 1000 px | chat and architecture side by side; the step details open as a drawer |
+| A phone, up to about 700 px wide (a foldable's cover screen is about 410) | one pane; tabs at the bottom; the architecture pans; suggestions and sub-tabs scroll sideways; the tools table becomes cards |
+| A foldable opened flat, or a small tablet (700 to 1000 px) | chat and architecture side by side, the divider draggable; the sections in a scrolling row under the top bar; the step details and the Lab slide over |
+| Wider than 1000 px | chat and architecture side by side, and the step details as a third pane (each resizable) or, below 1180 px, a drawer |
 
 The foldable sizes were checked in a browser at the Motorola Razr Fold's two screens (about 411 by 850 closed
 and 850 by 836 open), not on the device.

@@ -311,3 +311,10 @@ def test_a_phone_on_the_network_needs_the_access_key(tmp_path, monkeypatch):
         assert call("/?key=", {"Host": phone})[0] == 403 and call("/", {"Host": phone, "Cookie": "lw_key="})[0] == 403
     finally:
         plain.shutdown()
+
+
+def test_lessons_are_named_by_title_in_text_never_by_number():
+    """Lessons are renumbered whenever one is added, so text that says "lesson 10" goes stale silently."""
+    sources = [*(PACKAGE_DIR / "learn").glob("*.toml"), PACKAGE_DIR / "workshop" / "exercises.toml"]
+    stale = [(path.name, m.group(0)) for path in sources for m in re.finditer(r"\b[Ll]essons? \d+", path.read_text(encoding="utf-8"))]
+    assert not stale, stale

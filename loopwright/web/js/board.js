@@ -6,7 +6,7 @@
 //
 // There are two drawings of the same system:
 //
-//   simple     nineteen boxes in three bands. The turn runs left to right
+//   simple     twenty boxes in three bands (two of them small pills on the memory line). The turn runs left to right
 //              along the top (You, Gateway, Context, Model, Tools), memory
 //              feeds it from below, and LLM-Ops records it at the bottom.
 //              Related stages share a box. This is the one to learn from.
@@ -263,14 +263,18 @@ export function createBoard(container, stages, onPick, mapName = "simple") {
     const tall = n.h > 56;
     g.append(el("text", { x: n.x + (n.small ? 16 : 14), y: n.y + (n.small ? 17 : tall ? 26 : 23) }, label));
     g.append(el("text", { class: "sub", x: n.x + (n.small ? 16 : 14), y: n.y + (n.small ? 32 : tall ? 46 : 40) }, n.sub));
-    // the tally of steps and the warning mark sit in opposite corners, clear of the label
-    const count = el("text", { class: "count", x: n.x + n.w - (tall ? 9 : 8), y: tall ? n.y + n.h - 12 : n.y + 17, "text-anchor": "end" });
-    const flag = el("g", { class: "flag", transform: `translate(${n.x + n.w - 2} ${tall ? n.y + 2 : n.y + n.h - 2})` });
+    // The tally of steps sits on the box's top edge and the warning mark on its bottom corner: both
+    // straddle the border, so neither can cover the label or the line under it, whatever their length.
+    const count = el("g", { class: "count", transform: `translate(${n.x + n.w - 24} ${n.y})`, visibility: "hidden" });
+    const countBox = el("rect", { x: -16, y: -9, width: 32, height: 18, rx: 9 });
+    const countText = el("text", { y: 4 });
+    count.append(countBox, countText);
+    const flag = el("g", { class: "flag", transform: `translate(${n.x + n.w - 2} ${n.y + n.h - 2})` });
     g.append(count, flag);
     g.addEventListener("click", () => onPick(n.stages, label));
     g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(n.stages, label); } });
     gNodes.append(g);
-    nodes[n.id] = { g, count, flag, pillar };
+    nodes[n.id] = { g, count, countBox, countText, flag, pillar };
   }
   container.replaceChildren(svg);
 
@@ -332,7 +336,10 @@ export function createBoard(container, stages, onPick, mapName = "simple") {
       node.g.classList.toggle("unused", focus && events.length > 3 && !inRun.has(id));    // not part of this run
       node.g.classList.toggle("on", id === here);
       node.g.classList.toggle("with", !!now && now.span !== "main" && id === map.worker && here !== map.worker);
-      node.count.textContent = counts[id] > 1 ? `x${counts[id]}` : "";
+      const tally = counts[id] > 1 ? `x${counts[id]}` : "";
+      node.countText.textContent = tally;
+      node.count.setAttribute("visibility", tally ? "visible" : "hidden");
+      if (tally) { const w = 12 + tally.length * 7; node.countBox.setAttribute("width", w); node.countBox.setAttribute("x", -w / 2); }
       node.flag.replaceChildren();
       if (FLAG[worst[id]]) {
         node.flag.append(el("circle", { r: 8, fill: FLAG[worst[id]][0] }), el("text", { y: 4 }, FLAG[worst[id]][1]));

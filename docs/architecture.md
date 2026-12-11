@@ -13,8 +13,9 @@ flowchart LR
   WF --> M
   WF --> TG
   WF --> GO
-  GI --> WM[Working memory] --> SK[Skills] --> RG{Retrieval gate}
-  RG -- only if needed --> SM[(Semantic + episodic memory)]
+  GI --> WM[Working memory] --> SK[Skills] --> PI[Profile, preferences, index] --> RG{Retrieval gate}
+  RG -- only if needed --> SM[(Subjects, facts, episodes)]
+  M -. open_memory .-> SM
   RG --> CB[Context builder]
   SM --> CB
   CB --> M[Model gateway]
@@ -36,7 +37,7 @@ flowchart LR
 | Call | Steps | What happens |
 |---|---|---|
 | `_arrive` | scheduler, gateway, input guard | Who started the turn (a person through some door, or a clock) and the one filter on their text |
-| `_prepare` | working memory, skills, retrieval gate, memory search, context | Everything that decides what the model will see. Ends with `context.build`, which carries the full prompt and a token count per section |
+| `_prepare` | working memory, skills, profile and preferences, the memory index, retrieval gate, subjects opened by name, check-before cues, memory search, context | Everything that decides what the model will see. Ends with `context.build`, which carries the full prompt and a token count per section |
 | `_run_loop` | model, tool gate, tools, tool-result guard, checkpoints | [`loop.py`](../loopwright/loop.py): call the model, run what it asks for, append results, repeat |
 | `_review` | critic | Only with `pattern=reflect`: grade the draft, allow one revision |
 | `_guard_reply` | output guard | Mask secrets, verify citations |
@@ -65,9 +66,12 @@ exception.
 rule that a turn which read untrusted content cannot send a message is an `if` statement in the tool gate. A test
 drives the gate with a fully compromised model to show the difference.
 
-**Memory has a separate write path.** Reading is a gate plus a hybrid search. Writing is two stages: extract
-candidates (rules offline, one model call otherwise), then resolve each against the store in plain code as ADD,
-UPDATE, NOOP or DROP. Facts are superseded, never edited.
+**Memory is filed by subject, and has a separate write path.** Reading is layered: the profile, preferences and a
+one-line-per-subject index are always in the prompt; a subject the message names is opened whole; facts flagged
+*check before* join any request of their kind; a hybrid search covers the rest; and the model can open a subject
+itself from the index. Writing is two stages: extract candidates (rules offline, one model call otherwise), then
+resolve each against the store in plain code as ADD, UPDATE, HOLD (for your OK), ALIAS, NOOP or DROP. Facts are
+superseded, never edited, and the store is mirrored as Markdown. [memory.md](memory.md) follows one fact through.
 
 **One neutral message format.** The loop speaks `{role, content, tool_calls}`; each provider in
 [`models/`](../loopwright/models/) translates at the last moment. The Claude Code adapter has no native channel
@@ -98,8 +102,10 @@ for unattended or remote use to get wrong.
 Everything is under `~/.loopwright/` (override with `LOOPWRIGHT_HOME`):
 
 ```
-state.db        SQLite: messages, sessions, facts, episodes, calendar, notes, outbox, tool_log, checkpoints,
-                scheduled tasks and results waiting to be delivered to a chat
+state.db        SQLite: messages, sessions, subjects, facts (and which turn used each), episodes, calendar, notes,
+                outbox, tool_log, checkpoints, scheduled tasks and results waiting to be delivered to a chat
+memory/         a readable Markdown copy of long-term memory, one file per subject, rewritten when it changes
+learning.json   your flashcard boxes, explain-it-back answers and mock-round scorecards
 traces/         one JSONL file per turn; traces/shots/ holds the browser agent's screenshots
 workflows/      your workflow files (bundled ones live in the package)
 evals/          mine.jsonl: eval cases you saved from your own runs

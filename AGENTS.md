@@ -35,4 +35,4 @@ Loopwright is an agent built to be watched and read. Every change has to keep bo
 ## Where things are
 
 Start at `loopwright/harness.py` (`run_turn`), then `loop.py`, then `toolgate.py`. `docs/architecture.md` walks a
-turn through the code.
+turn through the code; `docs/memory.md` follows one remembered fact from the sentence it came from to every prompt.

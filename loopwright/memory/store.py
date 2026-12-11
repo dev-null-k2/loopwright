@@ -490,17 +490,29 @@ class Store:
         if not isinstance(data, dict) or data.get("format") != "loopwright-memory":
             raise ValueError("not a Loopwright memory export (it needs \"format\": \"loopwright-memory\")")
         added = {"subjects": 0, "facts": 0, "skipped": 0, "episodes": 0}
+        # a subject in the export that this store knows under another name (it was merged here, say) maps onto it
+        names = {}
+        for row in self.subject_rows():
+            for name in (row["id"], row["name"], *row["aliases"]):
+                names.setdefault(name.lower(), row["id"])
+        into: dict[str, str] = {}
         for s in data.get("subjects", []):
-            if not self.subject(str(s.get("id", ""))):
-                self.ensure_subject(str(s["id"]), str(s.get("kind", "topic")), str(s.get("name", s["id"])))
+            sid = str(s.get("id", ""))
+            if not sid:
+                raise ValueError("a subject in the export has no id")
+            if not self.subject(sid) and str(s.get("name", "")).lower() in names:
+                into[sid] = names[str(s["name"]).lower()]
+                continue
+            if not self.subject(sid):
+                self.ensure_subject(sid, str(s.get("kind", "topic")), str(s.get("name", sid)))
                 added["subjects"] += 1
-            row = self.subject(str(s["id"]))
+            row = self.subject(sid)
             self.update_subject(row["id"], description=row["description"] or str(s.get("description", "")),
                                 aliases=[*row["aliases"], *[str(a) for a in s.get("aliases", [])]])
         known = {(f["subject"], f["text"].lower()) for f in self.facts(include_superseded=True, include_pending=True)}
         new_ids: dict[int, int] = {}
         for f in sorted(data.get("facts", []), key=lambda r: r.get("id", 0)):
-            key = (str(f.get("subject", "")), str(f.get("text", "")).lower())
+            key = (into.get(str(f.get("subject", "")), str(f.get("subject", ""))), str(f.get("text", "")).lower())
             if not key[1] or key in known:
                 added["skipped"] += 1
                 continue

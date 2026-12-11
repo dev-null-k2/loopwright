@@ -226,6 +226,47 @@ export const api = {
   deleteFact(id) { return getJSON(`api/memory/facts/${id}${this.q()}`, { method: "DELETE" }); },
   resetMemory() { return post("api/memory/reset", { confirm: "reset", space: this.space }); },
 
+  // memory filed by subject: one subject's page, the review queue, corrections, export and import
+  subject(id) { return demo ? demo.subjects?.[id] || null : getJSON(`api/memory/subjects/${encodeURIComponent(id)}${this.q()}`); },
+  reviewFact(id, keep) { return post(`api/memory/facts/${id}/review`, { keep, space: this.space }); },
+  editFact(id, text) { return post(`api/memory/facts/${id}/edit`, { text, space: this.space }); },
+  updateSubject(id, change) { return post(`api/memory/subjects/${encodeURIComponent(id)}`, { ...change, space: this.space }); },
+  forgetSubject(id) { return getJSON(`api/memory/subjects/${encodeURIComponent(id)}${this.q()}`, { method: "DELETE" }); },
+  memoryExport() { return getJSON(`api/memory/export${this.q()}`); },
+  memoryImport(data) { return post("api/memory/import", { data, space: this.space }); },
+
+  // the Data tab: the agent's own SQLite file, read-only
+  dataTables() { return getJSON(`api/data/tables${this.q()}`); },
+  async dataQuery(sql) {
+    const response = await request("api/data/query", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql, space: this.space }) });
+    return response.json();                      // a refused query is a 400 with {error}: shown, not thrown
+  },
+
+  // skills to and from other agents
+  async skillFetch(url) {
+    const response = await request("api/skills/fetch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) });
+    return response.json();
+  },
+  skillInstall(skill) { return post("api/skills/install", { skill, space: this.space }); },
+  skillExport(to, overwrite = false) { return post("api/skills/export", { to, overwrite, space: this.space }); },
+
+  // practice: flashcards, explain it back, mock rounds, and a judge for one turn
+  async learning() { return demo ? null : getJSON("api/learning"); },
+  cardReview(id, knew) { return post("api/learning/card", { id, knew }); },
+  async explain(lesson, text, provider) {
+    const response = await request("api/learning/explain", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lesson, text, provider }) });
+    return response.json();
+  },
+  async round(body) {
+    const response = await request("api/learning/round", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return response.json();
+  },
+  judgeEstimate(turn, provider) { return getJSON(`api/judge/estimate/${turn}${this.q()}${this.q() ? "&" : "?"}provider=${encodeURIComponent(provider || "auto")}`); },
+  async judge(turn, provider) {
+    const response = await request(`api/judge/${turn}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider, space: this.space }) });
+    return response.json();
+  },
+
   // screenshots the browser agent saved, one per action
   // (from another computer the picture needs the key, so it is fetched and handed over as a blob)
   async shot(name) {

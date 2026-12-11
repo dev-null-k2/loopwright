@@ -442,5 +442,5 @@ title = "Proving it works"
 goal = "Run the eval suite and read the ablation table."
 open = "evals"
 watch = []
-takeaway = "Find the 'no-guardrails' row: every attack succeeds. That is the measured value of the defence you watched in lesson 10."
+takeaway = "Find the 'no-guardrails' row: every attack succeeds. That is the measured value of the defence you watched in 'A prompt injection, defended'."
 concepts = ["evals", "ablations", "release-gate"]

@@ -104,17 +104,19 @@ Cards behind this answer: [Stop conditions](glossary.md#stop-conditions), [Budge
 
 Clarify what they want remembered: preferences and facts about them, past decisions, or whole conversations? Those are different stores.
 
+Organise it the way a person keeps notes. A short profile (who the user is) and preferences (how they want the assistant to work) go into every prompt, because they apply to every request. Everything else is filed by subject: one page per person, project and topic, with the other names each goes by ('AK' is Alex). A one-line index of the subjects is always in the prompt, so the model knows what exists without paying for every fact: progressive disclosure, the same idea as skills.
+
 Design the write path and the read path separately.
 
-Write. Two routes. Explicit requests ('remember that...') are written immediately through a tool, so the confirmation is true. Everything else is extracted in the background after the reply, in batches. Each candidate is resolved against existing memory: skip duplicates, and when a fact replaces an older value, supersede the old row instead of adding a contradiction beside it. Filter out secrets and sensitive categories by policy. Write a dated episode summary for 'what happened when' questions.
+Write. Two routes. Explicit requests ('remember that...') are written immediately through a tool, so the confirmation is true. Everything else is extracted in the background after the reply, in batches. Each candidate is resolved against existing memory in plain code: skip duplicates; when a fact replaces an older value, supersede the old row instead of adding a contradiction beside it; add a new name to a known person. Never store credentials or account numbers. Hold anything the user hedged, and private facts (health, money, family) that were overheard rather than asked for, until the user says yes. Write a dated episode summary for 'what happened when' questions.
 
-Read. Do not search on every turn. A retrieval gate decides whether the message concerns the user's own world; if so, hybrid search and inject only the top few. Give the model a recall tool for the cases the gate misses.
+Read. Do not search everything on every turn. Open a subject whole when the message names it; let the model open one from the index when the message only alludes to it; search for the rest only when a gate says the message concerns the user's world. Some facts must never depend on a search happening to find them: flag them 'check before' (an allergy before booking a meal) and add them to every request of that kind.
 
-Risks. Stale or wrong memories quietly degrading answers: show users what is stored and let them edit and delete. Privacy: scope memory per user, encrypt it, set retention, never mix tenants. Context pollution: cap what is injected. Memory as an injection vector: content from untrusted sources must not be written to memory unreviewed, or the attack becomes persistent.
+Risks. Stale or wrong memories quietly degrading answers: show users what is stored, where each fact came from and which answers used it, and let them correct, merge and delete. Privacy: keep sensitive facts out of the always-on part, scope memory per user, encrypt it, set retention, never mix tenants. Context pollution: cap what is injected. Memory as an injection vector: content from untrusted sources must not be written to memory unreviewed, or the attack becomes persistent.
 
-Measure. Cross-session recall cases, update cases (the new value wins), a gate eval for false skips, and an ablation with memory off to prove it helps.
+Measure. Cross-session recall cases, update cases (the new value wins), alias and check-before cases, a case that the index finds what the gate skipped, a gate eval for false skips, and ablations with memory off and the index off to prove each part helps.
 
-Cards behind this answer: [Semantic memory](glossary.md#semantic-memory), [Memory consolidation](glossary.md#consolidation), [Retrieval gate](glossary.md#retrieval-gate), [Hot-path memory write](glossary.md#memory-write), [Episodic memory](glossary.md#episodic-memory), [Context rot](glossary.md#context-rot)
+Cards behind this answer: [Semantic memory](glossary.md#semantic-memory), [Subjects and aliases](glossary.md#memory-subjects), [Memory index](glossary.md#memory-index), [Profile and preferences](glossary.md#profile-preferences), [Memory provenance and consent](glossary.md#memory-consent), [Check-before cues](glossary.md#check-before), [Memory consolidation](glossary.md#consolidation), [Retrieval gate](glossary.md#retrieval-gate), [Hot-path memory write](glossary.md#memory-write), [Episodic memory](glossary.md#episodic-memory), [Context rot](glossary.md#context-rot)
 
 <a id="injection-email"></a>
 

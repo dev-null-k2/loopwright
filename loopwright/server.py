@@ -608,7 +608,7 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
             if path == "/api/data/tables":
                 return self._json(app.data_tables())
             if path == "/api/learning":
-                return self._json({**coach.load(app.home), "rubric": [{"key": k, "label": label, "what": w} for k, label, w in coach.RUBRIC]})
+                return self._json({**coach.load(root_app.home), "rubric": [{"key": k, "label": label, "what": w} for k, label, w in coach.RUBRIC]})
             if path.startswith("/api/judge/estimate/"):
                 file = trace_dir(app.home) / ("".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-") + ".jsonl")
                 if not file.is_file():
@@ -816,14 +816,14 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 target = Path(str(body.get("to") or "~/.claude/skills")).expanduser()
                 return self._json({"ok": True, "to": str(target), "skills": export_skills(app.home, target, overwrite=bool(body.get("overwrite")))})
             if path == "/api/learning/card":
-                return self._json(coach.review_card(app.home, coach.clean_id(body.get("id", "")), bool(body.get("knew"))))
+                return self._json(coach.review_card(root_app.home, coach.clean_id(body.get("id", "")), bool(body.get("knew"))))
             if path == "/api/learning/explain":
                 lesson = next((x for x in load_lessons() if x["id"] == body.get("lesson")), None)
                 if not lesson or not str(body.get("text", "")).strip():
                     return self._json({"error": "pick a lesson and write your explanation"}, 400)
                 model, provider, name = app.side_model(str(body.get("provider", "auto")))
                 result = coach.grade_explanation(lesson, str(body["text"]), model)
-                coach.record_explanation(app.home, lesson["id"], str(body["text"]), result)
+                coach.record_explanation(root_app.home, lesson["id"], str(body["text"]), result)
                 return self._json({**result, "provider": provider, "model": name})
             if path == "/api/learning/round":
                 scenario = next((x for x in load_interview() if x["id"] == body.get("scenario")), None)
@@ -834,7 +834,7 @@ def make_handler(root_app: App, access_key: str = "", pages: tuple[str, ...] = (
                 result = coach.score_round(scenario, notes, model, body.get("self_scores"))
                 if result.get("by") == "none":
                     return self._json(result, 400)
-                row = coach.record_round(app.home, scenario["id"], notes, result, int(body.get("seconds") or 0))
+                row = coach.record_round(root_app.home, scenario["id"], notes, result, int(body.get("seconds") or 0))
                 return self._json({**result, "saved": row, "model": name})
             if path.startswith("/api/judge/"):
                 file = trace_dir(app.home) / ("".join(ch for ch in path.rsplit("/", 1)[1] if ch.isalnum() or ch == "-") + ".jsonl")

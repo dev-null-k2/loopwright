@@ -39,22 +39,41 @@ async def main() -> None:
 
         for theme in ("light", "dark"):
             page = await page_for(theme)
-            await ask(page, "Remember that Alex prefers morning meetings", 7000)
-            await ask(page, "Book a catch-up with Alex on Friday")
+            await ask(page, "Remember that my colleague Alex (AK) prefers morning meetings", 7000)
+            await ask(page, "Book a catch-up with AK on Friday")
             await page.click(".msg.agent:last-of-type .trail li.k-tool .row")              # the tool call, shown on the architecture
             await page.wait_for_timeout(700)
             await page.click("#details-close")
             await page.wait_for_timeout(300)
             await page.screenshot(path=f"{OUT}/cockpit-{theme}.png")
             if theme == "light":
-                await page.click(".msg.agent:last-of-type .trail li.k-memory:nth-child(3) .row")   # the memory search, with its data
+                await page.click('.msg.agent:last-of-type .trail li.k-memory:has-text("Opened") .row')   # the subject AK opened, with its data
                 await page.wait_for_timeout(700)
                 await page.screenshot(path=f"{OUT}/cockpit-details.png")
                 await page.click("#details-close")
                 await page.click("#map-mode button[data-map=detailed]")
                 await page.wait_for_timeout(500)
                 await page.screenshot(path=f"{OUT}/cockpit-detailed.png")
+                await page.click("#map-mode button[data-map=simple]")
+                for view in ("sequence", "timeline"):                                         # the same run, read two more ways
+                    await page.click(f"#view-mode button[data-view={view}]")
+                    await page.click("#t-start")
+                    for _ in range(12 if view == "sequence" else 30):
+                        await page.click("#t-next")
+                    await page.wait_for_timeout(500)
+                    await page.screenshot(path=f"{OUT}/cockpit-{view}.png")
+                await page.click("#view-mode button[data-view=map]")
             await page.close()
+
+        # a foldable opened flat: the chat and the architecture side by side
+        fold = await browser.new_page(viewport={"width": 884, "height": 940}, device_scale_factor=1.5)
+        fold.on("pageerror", lambda e: errors.append(str(e)))
+        await fold.add_init_script("localStorage.setItem('loopwright.theme', '\"light\"'); localStorage.setItem('loopwright.seen', 'true'); localStorage.setItem('loopwright.speed', '4');")
+        await fold.goto(URL)
+        await fold.wait_for_selector(".node")
+        await ask(fold, "Book lunch with Maya on Friday")
+        await fold.screenshot(path=f"{OUT}/fold.png")
+        await fold.close()
 
         # a phone: the same page, one pane at a time
         phone = await browser.new_context(viewport={"width": 390, "height": 800}, device_scale_factor=2, is_mobile=True, has_touch=True)
@@ -101,6 +120,13 @@ async def main() -> None:
             await page.goto(URL + "#" + tab)
             await page.wait_for_timeout(900)
             await page.screenshot(path=f"{OUT}/{name}.png")
+        await page.goto(URL + "#memory")                                                  # one subject's page
+        await page.wait_for_timeout(700)
+        await page.click('button.subject:has-text("Alex")')
+        await page.wait_for_timeout(700)
+        await page.evaluate("document.querySelector('.page').scrollTop = 520")
+        await page.wait_for_timeout(300)
+        await page.screenshot(path=f"{OUT}/memory-subject.png")
         await browser.close()
         if errors:
             sys.exit("page errors: " + "; ".join(errors))

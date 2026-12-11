@@ -470,8 +470,8 @@ def _handle(intent: Intent, env: Env, results: list[Result], prev: str) -> Step:
 
     if kind == "shell":
         if "run_command" not in env.tools:
-            return ("done", "The shell tool is switched off, which is how it ships. Turn on `run_command` on the Tools "
-                            "page (or add it to enabled_tools in settings.json) and ask again.", 0, "")
+            return ("done", "The shell tool is switched off here. Turn `run_command` back on on the Tools page (or "
+                            "take it out of disabled_tools in settings.json) and ask again.", 0, "")
         def say(d: dict) -> str:
             body = _untrusted_body(d)
             try:

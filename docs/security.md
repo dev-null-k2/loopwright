@@ -34,7 +34,8 @@ Also enforced by the gate: argument schemas, a tool-call budget, and a limit of 
 - `fetch_url` allows only `http(s)` and refuses hosts that resolve to loopback, private, link-local or reserved
   addresses (SSRF, including the cloud metadata address).
 - `calculator` walks a syntax tree and allows arithmetic only.
-- `run_command` (the shell) ships switched off. Switched on, each command needs approval and runs in the
+- `run_command` (the shell) is on by default and can be switched off on the Tools tab. Each command needs
+  approval (it is refused outright in a turn that read untrusted content and in unattended runs) and runs in the
   workspace with a scrubbed environment, a time limit, and the OS sandbox when one exists (`sandbox-exec`,
   `bubblewrap`). Where none exists the step says so. See [tools.md](tools.md#the-shell-tool).
 - `browse_web` drives a headless browser in a throwaway profile. Every request the page makes is intercepted and

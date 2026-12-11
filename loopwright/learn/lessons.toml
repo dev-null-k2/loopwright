@@ -444,11 +444,10 @@ concepts = ["browser-agent", "page-snapshot", "subagents"]
 id = "shell"
 title = "The shell tool"
 goal = "Let the model run a command, and see every control that stands around it."
-enable = ["run_command"]
 prompt = "run `ls -la`"
 options = { approvals = "ask" }
 watch = [
-  { kind = "toolgate.check", say = "The shell is an 'external' tool. It ships switched off; this lesson switched it on in the classroom only." },
+  { kind = "toolgate.check", say = "The shell is an 'external' tool: it can change things outside this conversation, so it never runs on the model's word alone." },
   { kind = "human.request", say = "Every command waits for a person. Press Approve." },
   { kind = "shell.run", say = "Open this step: the workspace folder, a scrubbed environment, a time limit, and the name of the sandbox that actually applied here (it may honestly say none)." },
   { kind = "guard.tool_result", say = "A command can print anything, so its output is fenced as untrusted like a web page." },

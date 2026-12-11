@@ -118,7 +118,7 @@ skills/         your skills, each with history/ (earlier versions); _drafts/ hol
                 (bundled skills and the bundled hub live in the package)
 tools/          your Python tools
 mcp.json        MCP servers to connect
-settings.json   tools you switched off, opt-in tools you switched on, and the skill hubs you added
+settings.json   tools you switched off (or opt-in tools you switched on), and the skill hubs you added
 IDENTITY.md     your identity prompt, if you replaced it
 classroom/      the scratch copy the lessons run in
 ```

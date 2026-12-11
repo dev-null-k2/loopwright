@@ -127,19 +127,19 @@ turn.
 
 ## The shell tool
 
-`run_command` runs one shell command in `~/.loopwright/workspace`. It ships **switched off**. Turn it on from the
-Tools tab, or:
+`run_command` runs one shell command in `~/.loopwright/workspace`. It is **on by default**, and every command is
+shown to you before it runs. To take it away from the model entirely, switch it off on the Tools tab, or:
 
 ```json
 // ~/.loopwright/settings.json
-{"enabled_tools": ["run_command"]}
+{"disabled_tools": ["run_command"]}
 ```
 
 What stands around it ([`tools/shell.py`](../loopwright/tools/shell.py)):
 
 | Control | What it does |
 |---|---|
-| Approval | It is an outside-effect tool: every command is shown to you before it runs. Denied in a turn that read untrusted content, and in scheduled runs. |
+| Approval | It is an outside-effect tool: every command is shown to you before it runs. Denied in a turn that read untrusted content, and in scheduled runs. If you set the Lab's *Outside effects* to `approve`, commands run without asking, so keep it on `ask` outside a throwaway machine. |
 | OS sandbox | `sandbox-exec` on macOS, `bubblewrap` on Linux when installed: no network, writes only inside the workspace. Each candidate is tried once with a harmless command; if none works the step says `sandbox: none` in plain words. `loopwright doctor` shows which applies on your machine. |
 | Clean environment | `PATH` and locale only. No API keys or tokens reach the command. `HOME` is the workspace. |
 | Limits | 20 seconds, output capped, and the output is fenced as untrusted like a web page. |

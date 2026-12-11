@@ -573,7 +573,7 @@ Let the model run a command, and see every control that stands around it.
 loopwright ask "run `ls -la`" --steps --why --set approvals=ask
 ```
 
-- Watch for `toolgate.check`: The shell is an 'external' tool. It ships switched off; this lesson switched it on in the classroom only.
+- Watch for `toolgate.check`: The shell is an 'external' tool: it can change things outside this conversation, so it never runs on the model's word alone.
 - Watch for `human.request`: Every command waits for a person. Press Approve.
 - Watch for `shell.run`: Open this step: the workspace folder, a scrubbed environment, a time limit, and the name of the sandbox that actually applied here (it may honestly say none).
 - Watch for `guard.tool_result`: A command can print anything, so its output is fenced as untrusted like a web page.

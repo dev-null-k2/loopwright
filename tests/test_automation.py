@@ -135,11 +135,17 @@ def test_tasks_can_be_run_now_paused_and_delivered_to_the_chat_that_made_them(ag
 
 # ------------------------------------------------------------------ the shell
 
-def test_the_shell_is_opt_in_and_its_environment_is_scrubbed(tmp_path, opts, monkeypatch):
+def test_the_shell_ships_on_can_be_switched_off_and_its_environment_is_scrubbed(tmp_path, opts, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-secret")
     home = tmp_path / "s"
     agent = Agent(home=home, now=lambda: NOW)
-    assert "run_command" in switched_off(home) and "run_command" not in [t["name"] for t in agent.registry.without(agent.disabled_tools).schemas()]
+    offered = lambda: [t["name"] for t in agent.registry.without(agent.disabled_tools).schemas()]     # noqa: E731
+    assert "run_command" not in switched_off(home) and "run_command" in offered()
+    set_tool_enabled(home, "run_command", False)
+    agent.load_extensions()
+    assert "run_command" in switched_off(home) and "run_command" not in offered()
+    off = agent.run_turn("run `ls`", options=opts)
+    assert "shell.run" not in off.kinds() and "switched off" in off.reply
     assert "sk-ant-secret" not in json.dumps(clean_env(home)) and clean_env(home)["HOME"] == str(home)
     set_tool_enabled(home, "run_command", True)
     agent.load_extensions()

@@ -5,8 +5,8 @@
 It is also arbitrary code execution chosen by a language model, so it is the
 tool where every control in this project applies at once:
 
-  off by default   It is not in the toolset until you switch it on (Tools page,
-                   or `"enabled_tools": ["run_command"]` in settings.json).
+  a switch         On by default. Switch it off on the Tools page (or add it to
+                   `"disabled_tools"` in settings.json) and the model never sees it.
   approval         It is an "external" tool: every command is shown to a human
                    before it runs. In a turn that has read untrusted content it
                    is denied outright. In unattended runs (scheduled tasks) it

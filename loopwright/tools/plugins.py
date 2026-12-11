@@ -28,9 +28,10 @@ Any tool can be switched off in ~/.loopwright/settings.json
 (`{"disabled_tools": ["send_message"]}`) or on the Tools page. A disabled tool
 is never shown to the model, which is also the cheapest way to cut tokens.
 
-A few tools are powerful enough to ship switched OFF (`OPT_IN` below: the
-shell). They appear on the Tools page with a switch like every other tool;
-turning one on adds it to `enabled_tools` in settings.json.
+A tool can be made opt-in (`OPT_IN` below): it then ships switched OFF and
+turning it on adds it to `enabled_tools` in settings.json. None is, today: the
+shell used to be, and now ships on, with approval for every command (see
+tools/shell.py). The mechanism stays for any tool you would rather keep off.
 
 A tool file is your own code running with your own permissions. Loopwright
 loads only from your state folder and never downloads one.
@@ -45,7 +46,7 @@ from typing import Any
 
 from loopwright.tools.registry import Registry, Tool
 
-OPT_IN = {"run_command"}        # tools that stay off until the user switches them on
+OPT_IN: set[str] = set()       # tools that stay off until the user switches them on
 
 
 def load_settings(home: Path) -> dict[str, Any]:

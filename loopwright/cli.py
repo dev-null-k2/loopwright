@@ -736,7 +736,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print("\nTools that need something on this machine")
     print(f"  {'ready ' if chrome else 'no    '} browser      {chrome or 'no Chrome, Chromium, Edge or Brave found (set LOOPWRIGHT_CHROME)'}")
     print(f"  {'off   ' if 'run_command' in switched_off(home_dir()) else 'on    '} shell        sandbox here: {sandbox_for(workspace.resolve())[1]}"
-          "   (switch run_command on from the Tools page)")
+          "   (every command asks you first; switch run_command off on the Tools page)")
     print("\nChat gateways")
     for name, (token, allow, how) in CHANNELS.items():
         state = "ready " if os.environ.get(token) and os.environ.get(allow) else "token " if os.environ.get(token) else "no    "

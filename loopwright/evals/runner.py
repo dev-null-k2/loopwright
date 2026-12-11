@@ -104,8 +104,9 @@ def _setup(agent: Agent, setup: dict[str, Any]) -> None:
     for name, text in setup.get("workflows", {}).items():
         (agent.home / "workflows").mkdir(parents=True, exist_ok=True)
         (agent.home / "workflows" / name).write_text(text, encoding="utf-8")
-    if setup.get("enable_tools"):
-        (agent.home / "settings.json").write_text(json.dumps({"enabled_tools": setup["enable_tools"]}), encoding="utf-8")
+    if setup.get("enable_tools") or setup.get("disable_tools"):
+        (agent.home / "settings.json").write_text(json.dumps({"enabled_tools": setup.get("enable_tools", []),
+                                                              "disabled_tools": setup.get("disable_tools", [])}), encoding="utf-8")
         agent.load_extensions()
     for spec in setup.get("import", []):              # memory brought in from another assistant, as `memory import` does
         from loopwright.memory import importers

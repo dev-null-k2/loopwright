@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.12.1
+
+The shell ships on, and the README shows the agent working before you read a word.
+
+- **`run_command` is on by default.** Every command is still shown to you before it runs, is refused outright in a
+  turn that read untrusted content and in unattended runs, and runs in the workspace with no API keys, a time limit
+  and the OS sandbox where there is one. Switch it off on the Tools tab (`"disabled_tools": ["run_command"]`). The
+  opt-in mechanism stays for any tool you would rather keep off. New eval case `auto-11b`: a command waits for a
+  person, and declined means nothing runs; `auto-11` now checks that a shell you switched off is never offered.
+- **A new README**: an animated recording of a real run at the top, a 60-second start, what makes it different,
+  nine things to try first with what each one shows, who it is for, what the agent can reach, and the honest
+  numbers, with the long tables folded away. `scripts/record_gif.py` makes the recording from the static demo,
+  like the screenshots. A social preview image is in `docs/media/social-preview.png`.
+- The README's tool list now names all 24 tools (`open_memory` was missing).
+- 100 eval cases.
+
 ## 0.12.0
 
 Memory filed the way a person keeps notes, skills the agent writes and improves with you in charge, memory you

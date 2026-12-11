@@ -25,7 +25,8 @@ Loopwright is an agent built to be watched and read. Every change has to keep bo
    task, or anything else that will run without a person, has `effect="external"`.
 10. **Never wipe a user's state** (`~/.loopwright`) except on their explicit request.
 11. **Generated files are generated.** `docs/glossary.md`, `lessons.md`, `interview-prep.md`, `events.md` come from
-   `python scripts/build_docs.py`; `docs/index.html`, `docs/js`, `docs/demo` from `python scripts/build_demo.py`.
+   `python scripts/build_docs.py`; `docs/index.html`, `docs/js`, `docs/demo` and the tour's recordings
+   (`loopwright/web/tour.json`) from `python scripts/build_demo.py`.
    Edit the sources.
 
 ## Commands

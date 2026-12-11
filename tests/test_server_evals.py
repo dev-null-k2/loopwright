@@ -322,3 +322,22 @@ def test_lessons_are_named_by_title_in_text_never_by_number():
                root / "README.md", *(p for p in (root / "docs").glob("*.md") if p.name not in generated)]
     stale = [(path.name, m.group(0)) for path in sources for m in re.finditer(r"\b[Ll]essons? \d+", path.read_text(encoding="utf-8"))]
     assert not stale, stale
+
+
+def test_the_tour_replays_real_recordings_that_hold_every_step_it_points_at(server):
+    """The tour (web/js/tour.js) plays recorded runs from web/tour.json and jumps to particular steps in them.
+    A recording that lost one of those steps would leave the tour pointing at nothing."""
+    tour_js = (PACKAGE_DIR / "web" / "js" / "tour.js").read_text(encoding="utf-8")
+    runs = {r["turn"]["message"]: r for r in json.loads((PACKAGE_DIR / "web" / "tour.json").read_text(encoding="utf-8"))["runs"]}
+    wanted = {"Book lunch with Maya on Friday": ["memory.cue", "tool.run"],
+              "What's 18% of 2450, and save that as a note": ["skill.propose"],
+              "Summarise demo://poisoned-page": ["guard.tool_result"]}
+    for message, kinds in wanted.items():
+        assert message in tour_js and message in runs, message
+        seen = {e["kind"] for e in runs[message]["events"]}
+        assert set(kinds) <= seen and runs[message]["end"]["reply"], (message, kinds)
+    assert all(f'"{kind}"' in tour_js for kind in ("memory.cue", "guard.tool_result"))      # the steps it jumps to
+    assert "Skip the tour" in tour_js
+    _, call, _ = server
+    status, body = call("/tour.json")
+    assert status == 200 and len(json.loads(body)["runs"]) == 3

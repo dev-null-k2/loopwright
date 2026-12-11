@@ -707,3 +707,21 @@ table.scorecards { margin-top: 6px; }
 .judge.pass { border-left: 4px solid var(--ok); } .judge.fail { border-left: 4px solid var(--blocked); }
 .judge .row { display: flex; gap: 6px; margin-top: 6px; } .judge p { margin: 2px 0; }
 .msg .meta .fb { flex-wrap: wrap; }
+
+/* ---- the tour: a spotlight on one part of the screen, and a card that says what it is */
+.tour { position: fixed; inset: 0; z-index: 1000; }
+.tour.dim { background: rgba(8, 14, 30, .58); }
+.tour-hole { position: fixed; border-radius: 10px; box-shadow: 0 0 0 200vmax rgba(8, 14, 30, .58); outline: 2px solid var(--focus);
+  outline-offset: 0; pointer-events: none; transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease; }
+.tour-card { position: fixed; left: 12px; top: 12px; width: min(390px, calc(100vw - 24px)); background: var(--panel); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px 16px; box-shadow: 0 22px 60px rgba(0, 0, 0, .35); }
+.tour-card.placed { transition: left .2s ease, top .2s ease; }
+.tour-card h2 { font: 600 21px/1.2 var(--sign); margin: 6px 0 6px; }
+.tour-card p { margin: 0 0 14px; color: var(--ink-2); line-height: 1.5; font-size: 15px; }
+.tour-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 20px; }
+.tour-count { font: 600 12.5px var(--sign); color: var(--loop); letter-spacing: .03em; text-transform: uppercase; }
+.tour-skip { margin-left: auto; font-size: 13.5px; color: var(--ink-3); }
+.tour-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.tour-code { font: 12.5px/1.5 var(--code); background: var(--sunk); border-radius: var(--r); padding: 8px 10px; margin: 0 0 12px; white-space: pre-wrap; }
+@media (max-width: 699px) { #tour-toggle { display: none; } }
+@media (prefers-reduced-motion: reduce) { .tour-hole, .tour-card { transition: none; } }

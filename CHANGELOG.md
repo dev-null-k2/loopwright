@@ -13,6 +13,12 @@ The shell ships on, and the README shows the agent working before you read a wor
   nine things to try first with what each one shows, who it is for, what the agent can reach, and the honest
   numbers, with the long tables folded away. `scripts/record_gif.py` makes the recording from the static demo,
   like the screenshots. A social preview image is in `docs/media/social-preview.png`.
+- **A 90-second tour** opens on the first visit (and from the Tour button, or More on a phone): ten steps on three
+  real recorded runs, each with a spotlight on the part of the screen it is about. The board lighting up, the plain
+  words under it, the cards under a reply, replay, the skill the agent wrote itself, an injection fenced, the Lab,
+  memory, the lessons and the evals. Nothing is sent to the agent: the recordings ship as `web/tour.json` (written by
+  `scripts/build_demo.py`) and play through the same path as a real turn. Skip, Esc, Back and the arrow keys work
+  throughout, on desktop and phone. A test checks the recordings still hold every step the tour points at.
 - The README's tool list now names all 24 tools (`open_memory` was missing).
 - 100 eval cases.
 

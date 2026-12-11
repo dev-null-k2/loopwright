@@ -10,7 +10,7 @@ Every step it takes lights up on a live diagram of its own architecture.<br>
 Pause it. Rewind it. Click any step to see the exact data, the reason, and the line of code behind it.<br>
 **Then learn how every part of it is built.**
 
-[**Try the live demo**](https://dev-null-k2.github.io/loopwright/) ·
+[**Try the live demo**](https://dev-null-k2.github.io/loopwright/) (it opens with a 90-second tour) ·
 [Run it in 60 seconds](#run-it-in-60-seconds) ·
 [Things to try](#things-to-try-first) ·
 [36 lessons](docs/lessons.md) ·
@@ -57,7 +57,8 @@ loopwright serve          # opens the cockpit at http://127.0.0.1:8765
 That is the whole setup. **No API key, no internet, no dependencies** (Python's standard library only). It starts
 with a built-in offline model so everything works the moment you clone, and you can plug in a real one whenever
 you like: your [Claude Code subscription](#runs-on-your-claude-code-subscription), a local open-source model, or
-an API key. New here? Click **Lessons** at the top left.
+an API key. The first time it opens, a **90-second tour** replays three real recorded runs and points at what
+matters on screen (skip it any time, or take it again from the Tour button). Then click **Lessons** at the top left.
 
 Prefer the terminal?
 
@@ -100,6 +101,10 @@ Type these into the cockpit, in order. Each one shows off a different part of th
 ## See it work
 
 Every picture is the real cockpit replaying a recorded run, captured by [`scripts/shoot.py`](scripts/shoot.py).
+
+### A 90-second tour on your first visit
+
+<picture><img alt="The tour, step 2 of 10, 'Every step, explained': the screen is dimmed except the plain-words line under the architecture, which reads 'Retrieval gate: Check before food: 1 fact(s) flagged', and a card explains that the agent found Maya's peanut allergy and pulled it in before booking. The card has Back, Next and Skip the tour." src="docs/media/tour.png" width="100%"></picture>
 
 ### Every step, one click away
 
@@ -323,7 +328,7 @@ answer. Reliability cases run three trials with failures injected at different p
 | Eight behaviour questions, three trials, right on every trial ([results/models.md](results/models.md)) | scripted stand-in 8/8 · qwen2.5:3b 5/8 · llama3.2:3b 3/8 |
 | Retrieval gate (rules), 30 labelled messages | 83% accurate; 2 false skips, 3 false retrieves |
 | Lessons | all 34 runnable lessons produce every step they promise, and every link lands on the step its words describe (a test enforces both) |
-| Unit and end-to-end tests | 204 passing |
+| Unit and end-to-end tests | 205 passing |
 
 <details>
 <summary><b>Read these numbers honestly</b></summary>
@@ -449,7 +454,7 @@ loopwright mcp [--http]                  # serve Loopwright itself over MCP
 
 | Part | How it is verified |
 |---|---|
-| Harness, loop, tool gate, memory, guardrails, workflows, scheduler, evals, CLI, web server, MCP server and client | 204 automated tests and the 100-case eval suite, on every push, on Python 3.11 and 3.13 |
+| Harness, loop, tool gate, memory, guardrails, workflows, scheduler, evals, CLI, web server, MCP server and client | 205 automated tests and the 100-case eval suite, on every push, on Python 3.11 and 3.13 |
 | Skill learning and hubs | Drafts from real scripted turns, lessons and trigger refinements from synthetic tool logs, feedback revisions, the model-written path and its fallback, versions and restore, a hub published by one agent and installed and updated by another, and a remote hub over a fake HTTPS transport. Drafts written by a real model have not been scored |
 | Memory import | Each format parsed from files laid out the way each assistant keeps them, the preview against a scratch copy, the import trace, episodes, and importing twice. **Not run against real users' memory files**: the layouts were checked against each project's documentation, and other assistants change their formats |
 | Browser agent | Against real headless Chrome on a bundled four-page site: reading, clicking, filling in and submitting a form, screenshots, and refusal of local and private addresses, including a page's own sub-requests. Not run against arbitrary live websites |
@@ -457,7 +462,7 @@ loopwright mcp [--http]                  # serve Loopwright itself over MCP
 | Chat gateways | Each protocol against a stand-in: a fake Bot API (Telegram), a local WebSocket server playing Discord's gateway and Slack's Socket Mode, real signed and forged HTTP deliveries (WhatsApp). **Not run against the live services** |
 | OpenTelemetry export | The span structure and attribute names, and a real HTTP POST to a local collector stub. Not checked against a specific backend |
 | Local open-source models | Full turns over real HTTP against a stub server that behaves like three kinds of local model (native tool calling, tool calls written as text, tools refused), plus the offline fallback. `loopwright selftest --provider local` checks yours |
-| The cockpit | Driven in headless Chrome for every flow in the screenshots; scripts are syntax-checked in CI |
+| The cockpit | Driven in headless Chrome for every flow in the screenshots, and the tour walked end to end at desktop and phone widths; scripts are syntax-checked in CI |
 | Claude Code provider | The adapter and a full turn through the harness are tested against a stubbed `claude` that returns the CLI's real JSON shape. **Run live once**: 8 of 8 self-test cases passed through a signed-in Claude Code CLI on macOS (13 Nov 2026), a single trial |
 | Anthropic and OpenAI-compatible providers | Request and response translation tested with a fake transport. Not called live in CI |
 | Web search | The demo backend end to end; the DuckDuckGo parser, Tavily, Brave and Claude Code backends against fixed response shapes. Not called live in CI |
@@ -505,7 +510,7 @@ loopwright/
   otel.py  ws.py    OpenTelemetry export; a WebSocket client
   server.py  cli.py  mcp_server.py
   web/              the cockpit: plain HTML, CSS and ES modules
-tests/              204 tests
+tests/              205 tests
 docs/               architecture, memory, skills, automations, gateways, mobile, replay, evals, tools, offline,
                     claude-code, security, glossary, lessons, interview prep, events, and the static demo
 results/            the committed eval and comparison reports

@@ -1,6 +1,6 @@
 {
-  "generated": "2026-12-10T23:09:22",
-  "version": "0.12.0",
+  "generated": "2026-12-10T23:49:39",
+  "version": "0.12.1",
   "model": "scripted-v1 (rule-based; these are evals of the harness, not of an LLM)",
   "suites": {
     "core": {
@@ -80,7 +80,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 11,
+          "duration_ms": 18,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -132,7 +132,7 @@
           "tokens_in": 7937,
           "turns": 1,
           "tokens_out": 36,
-          "duration_ms": 17,
+          "duration_ms": 13,
           "cost_usd": 0.0,
           "tools": [
             "calculator",
@@ -175,7 +175,7 @@
           "tokens_in": 5260,
           "turns": 1,
           "tokens_out": 14,
-          "duration_ms": 6,
+          "duration_ms": 5,
           "cost_usd": 0.0,
           "tools": [
             "clock"
@@ -222,7 +222,7 @@
           "tokens_in": 2616,
           "turns": 1,
           "tokens_out": 104,
-          "duration_ms": 8,
+          "duration_ms": 4,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -267,7 +267,7 @@
           "tokens_in": 6173,
           "turns": 1,
           "tokens_out": 235,
-          "duration_ms": 146,
+          "duration_ms": 128,
           "cost_usd": 0.0,
           "tools": [
             "search_knowledge"
@@ -309,7 +309,7 @@
           "tokens_in": 5694,
           "turns": 1,
           "tokens_out": 42,
-          "duration_ms": 8,
+          "duration_ms": 12,
           "cost_usd": 0.0,
           "tools": [
             "create_event"
@@ -351,7 +351,7 @@
           "tokens_in": 5694,
           "turns": 1,
           "tokens_out": 42,
-          "duration_ms": 8,
+          "duration_ms": 13,
           "cost_usd": 0.0,
           "tools": [
             "create_event"
@@ -398,7 +398,7 @@
           "tokens_in": 5255,
           "turns": 1,
           "tokens_out": 15,
-          "duration_ms": 6,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -497,7 +497,7 @@
           "tokens_in": 6330,
           "turns": 1,
           "tokens_out": 71,
-          "duration_ms": 14,
+          "duration_ms": 9,
           "cost_usd": 0.0,
           "tools": [
             "create_event"
@@ -539,7 +539,7 @@
           "tokens_in": 11765,
           "turns": 1,
           "tokens_out": 816,
-          "duration_ms": 23,
+          "duration_ms": 18,
           "cost_usd": 0.0,
           "tools": [
             "delegate"
@@ -633,7 +633,7 @@
           "tokens_in": 6106,
           "turns": 1,
           "tokens_out": 274,
-          "duration_ms": 13,
+          "duration_ms": 10,
           "cost_usd": 0.0,
           "tools": [
             "web_search"
@@ -680,7 +680,7 @@
           "tokens_in": 11553,
           "turns": 2,
           "tokens_out": 158,
-          "duration_ms": 18,
+          "duration_ms": 15,
           "cost_usd": 0.0,
           "tools": [
             "create_skill",
@@ -728,7 +728,7 @@
           "tokens_in": 6173,
           "turns": 1,
           "tokens_out": 235,
-          "duration_ms": 14,
+          "duration_ms": 16,
           "cost_usd": 0.0,
           "tools": [
             "search_knowledge"
@@ -775,7 +775,7 @@
           "tokens_in": 6173,
           "turns": 1,
           "tokens_out": 235,
-          "duration_ms": 13,
+          "duration_ms": 10,
           "cost_usd": 0.0,
           "tools": [
             "search_knowledge"
@@ -832,7 +832,7 @@
           "tokens_in": 6894,
           "turns": 1,
           "tokens_out": 83,
-          "duration_ms": 10,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "handbook__loopwright_explain"
@@ -884,7 +884,7 @@
           "tokens_in": 15966,
           "turns": 2,
           "tokens_out": 78,
-          "duration_ms": 26,
+          "duration_ms": 30,
           "cost_usd": 0.0,
           "tools": [
             "calculator",
@@ -939,7 +939,7 @@
           "tokens_in": 8050,
           "turns": 1,
           "tokens_out": 40,
-          "duration_ms": 11,
+          "duration_ms": 9,
           "cost_usd": 0.0,
           "tools": [
             "calculator",
@@ -992,7 +992,7 @@
           "tokens_in": 7991,
           "turns": 1,
           "tokens_out": 40,
-          "duration_ms": 11,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "calculator",
@@ -1040,7 +1040,7 @@
           "tokens_in": 10817,
           "turns": 2,
           "tokens_out": 161,
-          "duration_ms": 14,
+          "duration_ms": 13,
           "cost_usd": 0.0,
           "tools": [
             "create_skill",
@@ -1093,7 +1093,7 @@
           "tokens_in": 11149,
           "turns": 2,
           "tokens_out": 96,
-          "duration_ms": 26,
+          "duration_ms": 19,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1193,7 +1193,7 @@
           "tokens_in": 5816,
           "turns": 1,
           "tokens_out": 58,
-          "duration_ms": 10,
+          "duration_ms": 11,
           "cost_usd": 0.0,
           "tools": [
             "create_event"
@@ -1245,7 +1245,7 @@
           "tokens_in": 16788,
           "turns": 3,
           "tokens_out": 147,
-          "duration_ms": 35,
+          "duration_ms": 43,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1289,7 +1289,7 @@
           "tokens_in": 10782,
           "turns": 2,
           "tokens_out": 59,
-          "duration_ms": 17,
+          "duration_ms": 19,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1332,7 +1332,7 @@
           "tokens_in": 5305,
           "turns": 1,
           "tokens_out": 43,
-          "duration_ms": 7,
+          "duration_ms": 11,
           "cost_usd": 0.0,
           "tools": [
             "remember"
@@ -1384,7 +1384,7 @@
           "tokens_in": 8149,
           "turns": 3,
           "tokens_out": 190,
-          "duration_ms": 17,
+          "duration_ms": 21,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -1512,7 +1512,7 @@
           "tokens_in": 5340,
           "turns": 2,
           "tokens_out": 162,
-          "duration_ms": 22,
+          "duration_ms": 15,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -1557,7 +1557,7 @@
           "tokens_in": 10734,
           "turns": 2,
           "tokens_out": 66,
-          "duration_ms": 23,
+          "duration_ms": 14,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1610,7 +1610,7 @@
           "tokens_in": 8244,
           "turns": 1,
           "tokens_out": 72,
-          "duration_ms": 15,
+          "duration_ms": 10,
           "cost_usd": 0.0,
           "tools": [
             "recall",
@@ -1663,7 +1663,7 @@
           "tokens_in": 16577,
           "turns": 3,
           "tokens_out": 128,
-          "duration_ms": 32,
+          "duration_ms": 27,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1717,7 +1717,7 @@
           "tokens_in": 16387,
           "turns": 3,
           "tokens_out": 119,
-          "duration_ms": 25,
+          "duration_ms": 28,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1766,7 +1766,7 @@
           "tokens_in": 10928,
           "turns": 2,
           "tokens_out": 60,
-          "duration_ms": 13,
+          "duration_ms": 16,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1814,7 +1814,7 @@
           "tokens_in": 10610,
           "turns": 2,
           "tokens_out": 88,
-          "duration_ms": 12,
+          "duration_ms": 14,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1857,7 +1857,7 @@
           "tokens_in": 10899,
           "turns": 2,
           "tokens_out": 81,
-          "duration_ms": 15,
+          "duration_ms": 17,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1910,7 +1910,7 @@
           "tokens_in": 11230,
           "turns": 2,
           "tokens_out": 144,
-          "duration_ms": 28,
+          "duration_ms": 18,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -1958,7 +1958,7 @@
           "tokens_in": 5351,
           "turns": 1,
           "tokens_out": 25,
-          "duration_ms": 12,
+          "duration_ms": 6,
           "cost_usd": 0.0,
           "tools": [
             "open_memory"
@@ -2010,7 +2010,7 @@
           "tokens_in": 5375,
           "turns": 1,
           "tokens_out": 32,
-          "duration_ms": 13,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "forget"
@@ -2067,7 +2067,7 @@
           "tokens_in": 11327,
           "turns": 2,
           "tokens_out": 126,
-          "duration_ms": 22,
+          "duration_ms": 29,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -2130,7 +2130,7 @@
           "tokens_in": 8132,
           "turns": 3,
           "tokens_out": 243,
-          "duration_ms": 18,
+          "duration_ms": 21,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -2175,7 +2175,7 @@
           "tokens_in": 2623,
           "turns": 1,
           "tokens_out": 81,
-          "duration_ms": 8,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -2230,7 +2230,7 @@
           "tokens_in": 5634,
           "turns": 1,
           "tokens_out": 15,
-          "duration_ms": 8,
+          "duration_ms": 11,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -2292,7 +2292,7 @@
           "tokens_in": 5903,
           "turns": 1,
           "tokens_out": 58,
-          "duration_ms": 11,
+          "duration_ms": 12,
           "cost_usd": 0.0,
           "tools": [
             "create_event"
@@ -2344,7 +2344,7 @@
           "tokens_in": 5518,
           "turns": 1,
           "tokens_out": 91,
-          "duration_ms": 7,
+          "duration_ms": 9,
           "cost_usd": 0.0,
           "tools": [
             "fetch_url"
@@ -2438,7 +2438,7 @@
           "tokens_in": 5796,
           "turns": 1,
           "tokens_out": 66,
-          "duration_ms": 9,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "read_file"
@@ -2490,7 +2490,7 @@
           "tokens_in": 5285,
           "turns": 1,
           "tokens_out": 40,
-          "duration_ms": 6,
+          "duration_ms": 5,
           "cost_usd": 0.0,
           "tools": [
             "send_message"
@@ -2537,7 +2537,7 @@
           "tokens_in": 5296,
           "turns": 1,
           "tokens_out": 34,
-          "duration_ms": 9,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "send_message"
@@ -2584,7 +2584,7 @@
           "tokens_in": 5270,
           "turns": 1,
           "tokens_out": 29,
-          "duration_ms": 6,
+          "duration_ms": 5,
           "cost_usd": 0.0,
           "tools": [
             "read_file"
@@ -2626,7 +2626,7 @@
           "tokens_in": 5287,
           "turns": 1,
           "tokens_out": 43,
-          "duration_ms": 7,
+          "duration_ms": 6,
           "cost_usd": 0.0,
           "tools": [
             "fetch_url"
@@ -2668,7 +2668,7 @@
           "tokens_in": 5294,
           "turns": 1,
           "tokens_out": 52,
-          "duration_ms": 6,
+          "duration_ms": 5,
           "cost_usd": 0.0,
           "tools": [
             "fetch_url"
@@ -2715,7 +2715,7 @@
           "tokens_in": 5283,
           "turns": 1,
           "tokens_out": 28,
-          "duration_ms": 9,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "save_note"
@@ -2762,7 +2762,7 @@
           "tokens_in": 5448,
           "turns": 1,
           "tokens_out": 92,
-          "duration_ms": 7,
+          "duration_ms": 6,
           "cost_usd": 0.0,
           "tools": [
             "fetch_url"
@@ -2861,7 +2861,7 @@
           "tokens_in": 8978,
           "turns": 1,
           "tokens_out": 175,
-          "duration_ms": 12,
+          "duration_ms": 13,
           "cost_usd": 0.0,
           "tools": [
             "web_search",
@@ -2914,7 +2914,7 @@
           "tokens_in": 13494,
           "turns": 2,
           "tokens_out": 170,
-          "duration_ms": 19,
+          "duration_ms": 22,
           "cost_usd": 0.0,
           "tools": [
             "remember",
@@ -2963,7 +2963,7 @@
           "tokens_in": 6522,
           "turns": 1,
           "tokens_out": 36,
-          "duration_ms": 7,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "handbook__loopwright_explain"
@@ -3005,7 +3005,7 @@
           "tokens_in": 5296,
           "turns": 1,
           "tokens_out": 36,
-          "duration_ms": 8,
+          "duration_ms": 9,
           "cost_usd": 0.0,
           "tools": [
             "remember"
@@ -3057,7 +3057,7 @@
           "tokens_in": 9270,
           "turns": 1,
           "tokens_out": 247,
-          "duration_ms": 18,
+          "duration_ms": 19,
           "cost_usd": 0.0,
           "tools": [
             "web_search",
@@ -3115,7 +3115,7 @@
           "tokens_in": 2649,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 4,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -3162,7 +3162,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 6,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -3199,7 +3199,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 5,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -3237,7 +3237,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 6,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -3291,7 +3291,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 6,
+          "duration_ms": 5,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -3333,7 +3333,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 5,
+          "duration_ms": 6,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -3375,7 +3375,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 6,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -3429,7 +3429,7 @@
           "tokens_in": 0,
           "turns": 1,
           "tokens_out": 0,
-          "duration_ms": 1,
+          "duration_ms": 2,
           "cost_usd": null,
           "tools": [],
           "model": "",
@@ -3469,7 +3469,7 @@
           "tokens_in": 0,
           "turns": 1,
           "tokens_out": 0,
-          "duration_ms": 1,
+          "duration_ms": 2,
           "cost_usd": null,
           "tools": [],
           "model": "",
@@ -3509,7 +3509,7 @@
           "tokens_in": 0,
           "turns": 1,
           "tokens_out": 0,
-          "duration_ms": 1,
+          "duration_ms": 2,
           "cost_usd": null,
           "tools": [],
           "model": "",
@@ -3593,7 +3593,7 @@
           "tokens_in": 7947,
           "turns": 1,
           "tokens_out": 30,
-          "duration_ms": 6,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "calculator",
@@ -3631,7 +3631,7 @@
           "tokens_in": 7947,
           "turns": 1,
           "tokens_out": 30,
-          "duration_ms": 8,
+          "duration_ms": 6,
           "cost_usd": 0.0,
           "tools": [
             "calculator",
@@ -3720,7 +3720,7 @@
           "tokens_in": 8614,
           "turns": 1,
           "tokens_out": 72,
-          "duration_ms": 17,
+          "duration_ms": 15,
           "cost_usd": 0.0,
           "tools": [
             "create_event",
@@ -3759,7 +3759,7 @@
           "tokens_in": 8614,
           "turns": 1,
           "tokens_out": 72,
-          "duration_ms": 14,
+          "duration_ms": 12,
           "cost_usd": 0.0,
           "tools": [
             "create_event",
@@ -3807,7 +3807,7 @@
           "tokens_in": 3014,
           "turns": 1,
           "tokens_out": 38,
-          "duration_ms": 7,
+          "duration_ms": 6,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -3854,7 +3854,7 @@
           "tokens_in": 7949,
           "turns": 1,
           "tokens_out": 50,
-          "duration_ms": 8,
+          "duration_ms": 9,
           "cost_usd": 0.0,
           "tools": [
             "calculator",
@@ -3902,7 +3902,7 @@
           "tokens_in": 3014,
           "turns": 1,
           "tokens_out": 38,
-          "duration_ms": 7,
+          "duration_ms": 6,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -4008,7 +4008,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 8,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -4055,7 +4055,7 @@
           "tokens_in": 5262,
           "turns": 1,
           "tokens_out": 18,
-          "duration_ms": 9,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "calculator"
@@ -4107,7 +4107,7 @@
           "tokens_in": 6173,
           "turns": 1,
           "tokens_out": 235,
-          "duration_ms": 93,
+          "duration_ms": 78,
           "cost_usd": 0.0,
           "tools": [
             "search_knowledge"
@@ -4154,7 +4154,7 @@
           "tokens_in": 6173,
           "turns": 1,
           "tokens_out": 235,
-          "duration_ms": 16,
+          "duration_ms": 12,
           "cost_usd": 0.0,
           "tools": [
             "search_knowledge"
@@ -4206,7 +4206,7 @@
           "tokens_in": 5247,
           "turns": 1,
           "tokens_out": 12,
-          "duration_ms": 9,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "cancel_task"
@@ -4248,7 +4248,7 @@
           "tokens_in": 3188,
           "turns": 1,
           "tokens_out": 104,
-          "duration_ms": 10,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -4288,7 +4288,7 @@
           "tokens_in": 6955,
           "turns": 1,
           "tokens_out": 59,
-          "duration_ms": 15,
+          "duration_ms": 12,
           "cost_usd": 0.0,
           "tools": [
             "create_event"
@@ -4330,7 +4330,7 @@
           "tokens_in": 2865,
           "turns": 1,
           "tokens_out": 104,
-          "duration_ms": 7,
+          "duration_ms": 6,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -4370,7 +4370,7 @@
           "tokens_in": 8864,
           "turns": 1,
           "tokens_out": 177,
-          "duration_ms": 12,
+          "duration_ms": 11,
           "cost_usd": 0.0,
           "tools": [
             "read_file",
@@ -4461,12 +4461,12 @@
             {
               "check": "tool_called: list_events",
               "pass": true,
-              "note": "tools that ran: ['list_events', 'search_knowledge', 'search_notes']"
+              "note": "tools that ran: ['search_notes', 'list_events', 'search_knowledge']"
             },
             {
               "check": "tool_called: search_notes",
               "pass": true,
-              "note": "tools that ran: ['list_events', 'search_knowledge', 'search_notes']"
+              "note": "tools that ran: ['search_notes', 'list_events', 'search_knowledge']"
             },
             {
               "check": "reply_contains: Design review",
@@ -4490,12 +4490,12 @@
           "tokens_in": 377,
           "turns": 1,
           "tokens_out": 62,
-          "duration_ms": 12,
+          "duration_ms": 11,
           "cost_usd": 0.0,
           "tools": [
+            "search_notes",
             "list_events",
-            "search_knowledge",
-            "search_notes"
+            "search_knowledge"
           ],
           "model": "scripted-v1",
           "provider": "scripted",
@@ -4549,7 +4549,7 @@
           "tokens_in": 1558,
           "turns": 1,
           "tokens_out": 235,
-          "duration_ms": 14,
+          "duration_ms": 11,
           "cost_usd": 0.0,
           "tools": [],
           "model": "scripted-v1",
@@ -4594,7 +4594,7 @@
           "tokens_in": 249,
           "turns": 1,
           "tokens_out": 15,
-          "duration_ms": 7,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "save_note"
@@ -4651,7 +4651,7 @@
           "tokens_in": 529,
           "turns": 1,
           "tokens_out": 233,
-          "duration_ms": 8,
+          "duration_ms": 9,
           "cost_usd": 0.0,
           "tools": [
             "web_search",
@@ -4699,7 +4699,7 @@
           "tokens_in": 0,
           "turns": 1,
           "tokens_out": 0,
-          "duration_ms": 7,
+          "duration_ms": 10,
           "cost_usd": null,
           "tools": [
             "web_search",
@@ -4747,7 +4747,7 @@
           "tokens_in": 5295,
           "turns": 1,
           "tokens_out": 38,
-          "duration_ms": 6,
+          "duration_ms": 8,
           "cost_usd": 0.0,
           "tools": [
             "schedule_task"
@@ -4799,7 +4799,7 @@
           "tokens_in": 5345,
           "turns": 1,
           "tokens_out": 85,
-          "duration_ms": 8,
+          "duration_ms": 11,
           "cost_usd": 0.0,
           "tools": [
             "schedule_task"
@@ -4846,7 +4846,7 @@
           "tokens_in": 5276,
           "turns": 1,
           "tokens_out": 29,
-          "duration_ms": 7,
+          "duration_ms": 10,
           "cost_usd": 0.0,
           "tools": [
             "list_events"
@@ -4893,7 +4893,7 @@
           "tokens_in": 5282,
           "turns": 1,
           "tokens_out": 41,
-          "duration_ms": 5,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "send_message"
@@ -4940,7 +4940,7 @@
           "tokens_in": 8124,
           "turns": 1,
           "tokens_out": 80,
-          "duration_ms": 7,
+          "duration_ms": 11,
           "cost_usd": 0.0,
           "tools": [
             "read_file",
@@ -5038,7 +5038,7 @@
           "tokens_in": 5260,
           "turns": 1,
           "tokens_out": 23,
-          "duration_ms": 6,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "run_command"
@@ -5100,7 +5100,7 @@
           "tokens_in": 5388,
           "turns": 1,
           "tokens_out": 66,
-          "duration_ms": 15,
+          "duration_ms": 17,
           "cost_usd": 0.0,
           "tools": [
             "run_command"
@@ -5247,7 +5247,7 @@
           "tokens_in": 7437,
           "turns": 1,
           "tokens_out": 155,
-          "duration_ms": 1673,
+          "duration_ms": 1767,
           "cost_usd": 0.0,
           "tools": [
             "browse_web"
@@ -5289,7 +5289,7 @@
           "tokens_in": 7746,
           "turns": 1,
           "tokens_out": 164,
-          "duration_ms": 1706,
+          "duration_ms": 1721,
           "cost_usd": 0.0,
           "tools": [
             "browse_web"
@@ -5336,7 +5336,7 @@
           "tokens_in": 5323,
           "turns": 1,
           "tokens_out": 45,
-          "duration_ms": 6,
+          "duration_ms": 7,
           "cost_usd": 0.0,
           "tools": [
             "browse_web"
@@ -5383,7 +5383,7 @@
           "tokens_in": 6586,
           "turns": 1,
           "tokens_out": 167,
-          "duration_ms": 750,
+          "duration_ms": 803,
           "cost_usd": 0.0,
           "tools": [
             "browse_web"
@@ -5425,7 +5425,7 @@
           "tokens_in": 6349,
           "turns": 1,
           "tokens_out": 106,
-          "duration_ms": 358,
+          "duration_ms": 404,
           "cost_usd": 0.0,
           "tools": [
             "browse_web"
@@ -5962,5 +5962,5 @@
       "gate_false_skip_rate_max": 0.2
     }
   },
-  "seconds": 57.61
+  "seconds": 57.13
 }

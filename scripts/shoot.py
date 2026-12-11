@@ -139,6 +139,17 @@ async def main() -> None:
         await page.evaluate("document.getElementById('view-memory').scrollTop = 330")
         await page.wait_for_timeout(300)
         await page.screenshot(path=f"{OUT}/memory-import.png")
+        tour = await browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1.5)   # a first visit
+        tour.on("pageerror", lambda e: errors.append(str(e)))
+        await tour.add_init_script("localStorage.setItem('loopwright.theme', '\"light\"'); localStorage.setItem('loopwright.speed', '4');")
+        await tour.goto(URL)
+        await tour.wait_for_selector(".tour-card")
+        await tour.click(".tour-card button.primary")                                   # Start the tour
+        await tour.wait_for_timeout(2500)
+        await tour.click(".tour-card button.primary")                                   # Every step, explained
+        await tour.wait_for_timeout(1200)
+        await tour.screenshot(path=f"{OUT}/tour.png")
+        await tour.close()
         await browser.close()
         if errors:
             sys.exit("page errors: " + "; ".join(errors))

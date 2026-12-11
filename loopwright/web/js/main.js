@@ -10,6 +10,7 @@ import { resizable, drawer, sheet } from "./layout.js";
 import { createRunView } from "./runview.js";
 import { explainBack, judgeTurn } from "./coach.js";
 import { dictation, readAloud, canSpeak } from "./voice.js";
+import { createTour } from "./tour.js";
 import { h, put, lightMarkdown, fmt, pillarVar } from "./util.js";
 
 const $ = (id) => document.getElementById(id);
@@ -61,7 +62,7 @@ const LAB = [
   ["fallback", "Fallback model", "Off means a model outage ends the turn.", "bool"],
 ];
 
-let book, board, player, health, learn, evals, memoryView, activity, toolsView, automations, runview, labDrawer;
+let book, board, player, health, learn, evals, memoryView, activity, toolsView, automations, runview, labDrawer, tour;
 let defaults = {}, lab = {}, busy = false, session = newSession(), openLesson = null, lessonRun = null;
 let messages = [];            // {role, node, ...}
 
@@ -95,7 +96,63 @@ async function boot() {
   player.load([], {}, { autoplay: false });
   window.addEventListener("hashchange", route);
   route();
-  if (!store.get("seen", false)) { setLeftMode("lessons"); openLesson = book.lessons[0].id; drawLessons(); }   // a first visit starts on the guided path
+  tour = createTour({ static: api.static, play: tourPlay, jump: tourJump, finish: tourFinish, trail: tourTrail,
+                      setPane: (pane) => { if (window.innerWidth < 700) setPane(pane); },
+                      lessons: () => { location.hash = "#cockpit"; setLeftMode("lessons"); openLesson = book.lessons[0].id; drawLessons(); },
+                      focusInput: () => { location.hash = "#cockpit"; setLeftMode("chat"); setPane("chat"); $("chat-input").focus(); },
+                      done: () => {} });
+  $("tour-toggle").addEventListener("click", () => tour.start());
+  if (!store.get("seen", false)) {                // a first visit: the tour, then the guided path
+    setLeftMode("lessons"); openLesson = book.lessons[0].id; drawLessons();
+    tour.start();
+  }
+}
+
+// ------------------------------------------------------------------ the tour's recorded runs
+// The tour replays real recordings (tour.json, or the demo's own runs on the public page). Nothing is sent to the
+// agent: send() is given the recording instead of calling the server, so the chat, the board and the step cards
+// behave exactly as they do for a real turn.
+const toured = {};
+async function tourPlay(prompt) {
+  location.hash = "#cockpit";
+  setLeftMode("chat");
+  if (toured[prompt]) {
+    const m = toured[prompt];
+    player.setSpeed(Number($("speed").value));
+    player.load(m.events, { title: prompt, owner: m }, { autoplay: true });
+    return m;
+  }
+  const recording = await api.recording(prompt);
+  if (!recording || busy) return null;
+  leaveClassroom();
+  toured[prompt] = await send(prompt, { recorded: recording });
+  return toured[prompt];
+}
+
+function tourOwn(m) {                              // make sure the board shows this run
+  if (m && player.meta.owner !== m) player.load(m.events, { title: m.prompt, owner: m }, { autoplay: false });
+}
+
+function tourJump(m, kind) {
+  if (!m) return;
+  tourOwn(m);
+  const at = player.events.findIndex((e) => e.kind === kind);
+  if (at >= 0) { player.pause(); player.seek(at, true); }
+}
+
+function tourFinish(m) {
+  if (!m) return;
+  tourOwn(m);
+  player.pause();
+  player.seek(player.events.length - 1, true);
+  reveal(m);
+}
+
+function tourTrail(m, which = "") {
+  const rows = m?.node?.querySelectorAll(`.trail ${which || "li"}`) || [];
+  const node = which ? rows[rows.length - 1] : m?.node?.querySelector(".trail");
+  node?.scrollIntoView({ block: "nearest" });
+  return node || null;
 }
 
 // ------------------------------------------------------------------ where the agent is
@@ -276,6 +333,7 @@ function openMore() {
                  ["activity", "Activity", "every run, all-time numbers"]];
   sheet("More", h("div", { class: "sheet-list" },
     items.map(([id, label, what]) => h("a", { href: `#${id}`, onclick: () => $("sheet").close() }, h("span", {}, label, h("small", {}, what)))),
+    h("button", { onclick: () => { $("sheet").close(); location.hash = "#cockpit"; tour.start(); } }, h("span", {}, "Take the tour", h("small", {}, "90 seconds, on real recorded runs"))),
     h("button", { onclick: () => { $("sheet").close(); labDrawer.open(); } }, h("span", {}, "Lab", h("small", {}, "switch a mechanism off, inject a failure"))),
     h("button", { onclick: () => { $("sheet").close(); $("theme-toggle").click(); } }, h("span", {}, "Light or dark", h("small", {}, "switch the colours")))));
 }
@@ -621,7 +679,7 @@ function approvalCard(event, m) {
 }
 
 // Run one turn. `quiet` turns skip the board (used for a lesson's setup prompts).
-async function send(text, { options = {}, quiet = false, inSession = null, lesson = null } = {}) {
+async function send(text, { options = {}, quiet = false, inSession = null, lesson = null, recorded = null } = {}) {
   const message = (text ?? $("chat-input").value).trim();
   if (!message || (busy && !quiet)) return null;
   if (!quiet) { busy = true; $("send").disabled = true; $("chat-input").value = ""; location.hash = "#cockpit"; }
@@ -637,16 +695,22 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
     player.setSpeed(Number($("speed").value));
     player.load([], { title: message, live: true, owner: m }, { live: true, autoplay: true });
   }
+  const onEvent = (event) => {
+    m.events.push(event);
+    if (quiet) return;
+    player.push(event);
+    if (event.kind === "human.request" && turnOptions.approvals === "ask" && !api.static && !recorded) {
+      player.seekToSeq(event.seq);              // jump the board to the step that is waiting on you
+      approvalCard(event, m);
+    }
+  };
   try {
-    m.result = await api.chat(message, inSession || session, turnOptions, (event) => {
-      m.events.push(event);
-      if (quiet) return;
-      player.push(event);
-      if (event.kind === "human.request" && turnOptions.approvals === "ask" && !api.static) {
-        player.seekToSeq(event.seq);              // jump the board to the step that is waiting on you
-        approvalCard(event, m);
-      }
-    }, lesson, quiet ? null : (msg) => onDelta(m, msg));
+    if (recorded) {                             // a recording (the tour): the same path, with no server and no turn
+      for (const event of recorded.events) onEvent(event);
+      m.result = { ...recorded.end, turn_id: "", recorded: true };
+    } else {
+      m.result = await api.chat(message, inSession || session, turnOptions, onEvent, lesson, quiet ? null : (msg) => onDelta(m, msg));
+    }
   } catch (error) {
     m.result = { ok: false, reply: `Could not reach the server: ${error.message}`, receipt: {}, checks: [] };
   }
@@ -656,7 +720,7 @@ async function send(text, { options = {}, quiet = false, inSession = null, lesso
   if (!m.events.length || (!player.playing && player.index >= player.events.length - 1)) reveal(m);
   busy = false;
   $("send").disabled = false;
-  if (api.space === "main") loadHistory();
+  if (api.space === "main" && !recorded) loadHistory();
   return m;
 }
 

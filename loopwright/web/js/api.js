@@ -209,6 +209,12 @@ export const api = {
     return getJSON(`api/source?path=${encodeURIComponent(path)}`);
   },
   suggestions: () => (demo ? [...new Set(demo.runs.filter((r) => r.main).map((r) => r.turn.message))] : null),
+  // A recorded run, for the tour: the demo's own on the public page, tour.json (shipped with the cockpit) otherwise.
+  async recording(message) {
+    if (demo) return demo.runs.find((r) => r.main && r.turn.message === message) || null;
+    this._tour ||= getJSON("tour.json").catch(() => ({ runs: [] }));
+    return (await this._tour).runs.find((r) => r.turn.message === message) || null;
+  },
 
   // Run a turn. onEvent gets each step, onDelta each piece of the reply while the model is
   // still writing it; resolves with the final result.

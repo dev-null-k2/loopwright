@@ -65,6 +65,9 @@ BROWSER_PROMPTS = [
     "In the browser, open demo://site and search for offline search",
 ]
 COMPARE = ["scripted", "scripted+pattern=plan", "scripted+guardrails=false"]
+# The runs the cockpit's tour replays (web/js/tour.js names the same three). Written to loopwright/web/tour.json, so
+# an installed cockpit can give the tour with no server work and nothing touching the user's memory.
+TOUR_PROMPTS = ["Book lunch with Maya on Friday", "What's 18% of 2450, and save that as a note", "Summarise demo://poisoned-page"]
 IMPORT_EXAMPLE = {        # what Hermes Agent keeps in ~/.hermes/memories/, entries separated by §
     "USER.md": "Name: Sam\n§\nLives in Austin\n§\nPrefers concise answers with code first\n§\nProbably vegetarian\n",
     "MEMORY.md": "My colleague Priya (PK) prefers async updates over meetings\n§\nThe Atlas migration ships on April 2\n"
@@ -101,6 +104,16 @@ def main() -> None:
             runs.append(record(agent, prompt, "a", {}, main=False, lesson=lesson["id"]))
         session = "b" if lesson.get("new_session") else "a"
         runs.append(record(agent, lesson["prompt"], session, lesson.get("options", {}), main=False, lesson=lesson["id"]))
+
+    tour = []
+    for prompt in TOUR_PROMPTS:
+        trace = json.loads(json.dumps(next(r for r in runs if r["main"] and r["turn"]["message"] == prompt), default=str))
+        for event in trace["events"]:
+            event["data"].pop("prompt", None)              # the full prompt copies are for the inspector, not the tour
+        tour.append({"turn": trace["turn"], "events": trace["events"], "end": trace["end"]})
+    tour_text = re.sub(re.escape(str(work)) + r"/[\w\-]+", "~/.loopwright",
+                       json.dumps({"runs": tour}, ensure_ascii=False, separators=(",", ":")))
+    (PACKAGE_DIR / "web" / "tour.json").write_text(tour_text, encoding="utf-8")
 
     report = run_all(work / "evals")
     eval_traces = {p.stem: read_trace(p) for p in sorted((work / "evals" / "traces").glob("*.jsonl"))}
@@ -149,7 +162,7 @@ def main() -> None:
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
     text = re.sub(re.escape(str(work)) + r"/[\w\-]+", "~/.loopwright", text)        # no machine-specific paths in the demo
     out.write_text(text, encoding="utf-8")
-    for name in ("index.html", "app.css"):
+    for name in ("index.html", "app.css", "tour.json"):
         shutil.copyfile(PACKAGE_DIR / "web" / name, DOCS / name)
     for folder in ("js", "fonts"):
         shutil.rmtree(DOCS / folder, ignore_errors=True)
